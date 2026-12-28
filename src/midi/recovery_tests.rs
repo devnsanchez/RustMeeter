@@ -1,0 +1,178 @@
+use super::*;
+use crate::{midi::Binding, profile::Profile};
+use std::cell::Cell;
+
+#[derive(Default)]
+struct Fake {
+    input: Option<u8>,
+    output: Option<u8>,
+    busy: bool,
+    opens: Cell<usize>,
+    sends: Arc<Mutex<Vec<[u8; 3]>>>,
+    broken: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Hardware for Fake {
+    type Input = u8;
+    type Output = u8;
+    type Listener = u64;
+    type Sender = (Arc<Mutex<Vec<[u8; 3]>>>, Arc<std::sync::atomic::AtomicBool>);
+
+    fn input(&self) -> Result<u8, String> {
+        self.input.ok_or_else(|| "USB absent".into())
+    }
+    fn output(&self) -> Result<u8, String> {
+        self.output.ok_or_else(|| "LED absentes".into())
+    }
+    fn listen(&self, _: &u8, epoch: u64) -> Result<u64, String> {
+        if self.busy {
+            return Err("Port occupé".into());
+        }
+        self.opens.set(self.opens.get() + 1);
+        Ok(epoch)
+    }
+    fn connect(&self, _: &u8) -> Result<Self::Sender, String> {
+        Ok((self.sends.clone(), self.broken.clone()))
+    }
+    fn send(sender: &mut Self::Sender, bytes: &[u8; 3]) -> bool {
+        if sender.1.load(std::sync::atomic::Ordering::Relaxed) {
+            return false;
+        }
+        sender.0.lock().unwrap().push(*bytes);
+        true
+    }
+}
+
+fn setup(feedback: bool) -> (Instant, Session<Fake>) {
+    let now = Instant::now();
+    let mut profile = Profile::default();
+    profile.channels[0].mute = true;
+    profile.channels[0].routes[5] = true;
+    for (cc, id) in [(48, "InMute1"), (67, "Strip8A2"), (1, "VInGainFader1")] {
+        profile.bindings.push(Binding {
+            status: 176,
+            cc,
+            id: id.into(),
+            feedback: cc != 1,
+            on: 127,
+            off: 0,
+        });
+    }
+    let hardware = Fake {
+        input: Some(1),
+        output: Some(2),
+        ..Default::default()
+    };
+    let mut s = Session::new(
+        hardware,
+        Arc::new(Mutex::new(State::new(profile))),
+        feedback,
+        now,
+    );
+    s.tick(now, 0);
+    (now, s)
+}
+
+#[test]
+fn same_id_between_polls_reopens_once_per_cycle_and_resends_all_leds() {
+    let (mut now, mut s) = setup(true);
+    for cycle in 1..=12 {
+        now += Duration::from_secs(10);
+        let edges = cycle * 2;
+        s.tick(now, edges);
+        assert!(s.input.is_none() && s.output.is_none());
+        s.tick(now + SETTLE - Duration::from_millis(1), edges);
+        assert!(!s.shared.lock().unwrap().connected);
+        s.tick(now + SETTLE, edges);
+        s.tick(now + SETTLE + CHECK, edges);
+        let state = s.shared.lock().unwrap();
+        assert_eq!(state.connections as u64, cycle + 1);
+        assert!(state.connected && state.warning.is_empty());
+        assert_eq!(state.led_count, 2);
+        assert_eq!(
+            s.hardware.sends.lock().unwrap().len(),
+            (cycle as usize + 1) * 2
+        );
+    }
+}
+
+#[test]
+fn stale_button_and_fader_events_are_ignored_and_next_press_works() {
+    let (now, mut s) = setup(true);
+    let old = s.input.unwrap().1;
+    s.message(old, [176, 48, 127]); // mic live, release lost on unplug
+    s.message(old, [176, 1, 69]);
+    s.tick(now + TICK, 1);
+    {
+        let mut state = s.shared.lock().unwrap();
+        state.profile.channels[7].routes[1] = true; // changed in UI while offline
+        state.profile.buses[1].gain = -14.2;
+    }
+    let live = s.shared.lock().unwrap().profile.clone();
+    assert!(!live.channels[0].mute && live.channels[0].routes[5]);
+    assert_eq!(live.channels[5].gain, -27.4);
+    s.tick(now + TICK * 2, 2);
+    s.tick(now + TICK * 2 + SETTLE, 2);
+    s.message(old, [176, 48, 127]);
+    s.message(old, [176, 1, 127]);
+    assert_eq!(s.shared.lock().unwrap().profile, live);
+    assert!(
+        s.hardware
+            .sends
+            .lock()
+            .unwrap()
+            .ends_with(&[[176, 48, 0], [176, 67, 127]])
+    );
+    s.message(s.input.unwrap().1, [176, 48, 127]);
+    assert!(s.shared.lock().unwrap().profile.channels[0].mute);
+}
+
+#[test]
+fn polling_survives_absence_busy_port_and_changed_id_without_usb_notifications() {
+    let (now, mut s) = setup(false);
+    s.hardware.input = None;
+    s.tick(now + CHECK, 0);
+    assert!(!s.shared.lock().unwrap().connected);
+    let later = now + Duration::from_secs(86400);
+    s.hardware.input = Some(3);
+    s.hardware.busy = true;
+    s.tick(later, 0);
+    assert!(s.input.is_none());
+    s.hardware.busy = false;
+    s.tick(later + RETRY, 0);
+    assert_eq!(s.input.unwrap().0, 3);
+    s.hardware.input = Some(4);
+    s.tick(later + RETRY + CHECK, 0);
+    assert_eq!(s.input.unwrap().0, 4);
+    assert_eq!(s.hardware.opens.get(), 3);
+    assert!(s.hardware.sends.lock().unwrap().is_empty());
+}
+
+#[test]
+fn missing_changed_or_failing_led_output_never_interrupts_input() {
+    let (now, mut s) = setup(true);
+    let epoch = s.input.unwrap().1;
+    s.hardware.output = None;
+    s.tick(now + CHECK, 0);
+    assert!(s.output.is_none());
+    s.message(epoch, [176, 1, 69]);
+    assert_eq!(s.shared.lock().unwrap().profile.channels[5].gain, -27.4);
+    s.hardware.output = Some(7);
+    s.tick(now + CHECK + RETRY, 0);
+    assert_eq!(s.shared.lock().unwrap().led_count, 2);
+    s.hardware.output = Some(8);
+    s.tick(now + CHECK * 2 + RETRY, 0);
+    assert_eq!(s.hardware.sends.lock().unwrap().len(), 6);
+    s.hardware
+        .broken
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    s.message(epoch, [176, 48, 127]);
+    assert_eq!(s.shared.lock().unwrap().led_count, 0);
+    s.hardware
+        .broken
+        .store(false, std::sync::atomic::Ordering::Relaxed);
+    s.tick(now + CHECK * 3 + RETRY, 0);
+    assert_eq!(s.hardware.sends.lock().unwrap().len(), 8);
+    assert_eq!(s.hardware.opens.get(), 1);
+    assert!(s.shared.lock().unwrap().warning.is_empty());
+}

@@ -1,0 +1,17 @@
+[package]
+name = "ondes-pilote"
+version = "0.2.0"
+edition = "2024"
+publish = false
+description = "Périphériques audio Windows d'Ondes et horloge du micro B1"
+
+[dependencies]
+rtrb = "0.3"
+windows-sys = { version = "=0.61.2", features = [
+ "Win32_Foundation",
+ "Win32_Devices_DeviceAndDriverInstallation",
+ "Win32_Storage_FileSystem",
+ "Win32_Security",
+ "Win32_System_IO",
+ "Win32_System_Threading"
+] }

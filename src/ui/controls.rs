@@ -1,0 +1,1153 @@
+use super::{
+    BUS, Profile,
+    settings::{Meter, Precision, colors, current},
+};
+use eframe::egui::*;
+use std::hash::Hash;
+pub const TEXT: Color32 = Color32::from_gray(245);
+pub const AMBER: Color32 = Color32::from_rgb(255, 209, 128);
+pub const RED: Color32 = Color32::from_rgb(255, 157, 159);
+pub const FOCUS: Color32 = Color32::from_gray(229);
+pub const BORDER: Color32 = Color32::from_gray(149);
+pub const ACTION: Color32 = Color32::from_gray(200);
+
+pub fn semibold(ui: &Ui, size: f32) -> FontId {
+    let mut font = TextStyle::Heading.resolve(ui.style());
+    font.size = size;
+    font
+}
+
+pub fn focus(ui: &Ui, response: &Response, rect: Rect) {
+    if response.has_focus() && !ui.input(|i| i.pointer.any_down()) {
+        ui.painter()
+            .rect_stroke(rect, 6, Stroke::new(2_f32, FOCUS), StrokeKind::Inside);
+    }
+}
+
+// Keep navigation independent of the user's two track and meter colors.
+pub fn navigation(ui: &Ui, response: &Response, rect: Rect, active: bool, horizontal: bool) {
+    let panel = colors(ui).panel;
+    if active {
+        let tint = |a: u8, b: u8| (a as f32 * 0.12 + b as f32 * 0.88).round() as u8;
+        let selection = Color32::from_rgb(
+            tint(ACTION.r(), panel.r()),
+            tint(ACTION.g(), panel.g()),
+            tint(ACTION.b(), panel.b()),
+        );
+        fill(ui, rect, 6, selection);
+        let mark = if horizontal {
+            Rect::from_center_size(rect.center_bottom() - vec2(0., 1.), vec2(14., 2.))
+        } else {
+            Rect::from_center_size(rect.left_center() + vec2(1., 0.), vec2(2., 14.))
+        };
+        fill(ui, mark, 1, ACTION);
+    } else if response.hovered() {
+        fill(ui, rect, 6, panel);
+    }
+    focus(ui, response, rect.expand(1.));
+}
+pub fn box_at(x: f32, y: f32, w: f32, h: f32) -> Rect {
+    Rect::from_min_size(pos2(x, y), vec2(w, h))
+}
+pub fn fill(ui: &Ui, r: Rect, radius: u8, c: Color32) {
+    ui.painter().rect_filled(r, radius, c);
+}
+pub fn rule(ui: &Ui, x: f32, x2: f32, y: f32) {
+    ui.painter()
+        .hline(x..=x2, y, Stroke::new(1_f32, colors(ui).line));
+}
+pub fn center(ui: &Ui, r: Rect, s: &str, size: f32, c: Color32) {
+    ui.painter().text(
+        r.center(),
+        Align2::CENTER_CENTER,
+        s,
+        FontId::proportional(size),
+        c,
+    );
+}
+pub fn left(ui: &Ui, x: f32, y: f32, s: &str, size: f32, c: Color32) {
+    ui.painter().text(
+        pos2(x, y),
+        Align2::LEFT_CENTER,
+        s,
+        FontId::proportional(size),
+        c,
+    );
+}
+pub fn right(ui: &Ui, x: f32, y: f32, s: &str, size: f32, c: Color32) {
+    ui.painter().text(
+        pos2(x, y),
+        Align2::RIGHT_CENTER,
+        s,
+        FontId::proportional(size),
+        c,
+    );
+}
+pub fn clipped(ui: &Ui, r: Rect, s: &str, size: f32, c: Color32) {
+    let mut job = text::LayoutJob::simple_singleline(s.into(), FontId::proportional(size), c);
+    job.wrap = text::TextWrapping::truncate_at_width(r.width() - 6.);
+    let galley = ui.painter().layout_job(job);
+    ui.painter()
+        .galley(r.center() - galley.size() * 0.5, galley, c);
+}
+pub fn section(ui: &Ui, x: f32, y: f32, title: &str, count: &str, color: Color32) {
+    ui.painter().text(
+        pos2(x, y),
+        Align2::LEFT_CENTER,
+        title,
+        semibold(ui, 16.),
+        TEXT,
+    );
+    let at = box_at(
+        x + 84.,
+        y - 10.,
+        if count.len() > 2 { 46. } else { 30. },
+        20.,
+    );
+    center(ui, at, count, 12., color);
+}
+pub fn button(ui: &mut Ui, id: impl Hash, r: Rect, title: &str, c: Color32, on: bool) -> bool {
+    let palette = colors(ui);
+    let response = ui
+        .interact(r, ui.id().with(id), Sense::click())
+        .on_hover_cursor(CursorIcon::PointingHand);
+    let bg = if on {
+        c
+    } else if response.hovered() {
+        palette.line
+    } else {
+        palette.button
+    };
+    let fg = if on {
+        palette.dark
+    } else if response.hovered() {
+        TEXT
+    } else {
+        c
+    };
+    fill(
+        ui,
+        r,
+        6,
+        if response.is_pointer_button_down_on() {
+            bg.gamma_multiply(0.7)
+        } else {
+            bg
+        },
+    );
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, title));
+    focus(ui, &response, r.expand(1.));
+    clipped(
+        ui,
+        r,
+        title,
+        if r.height() > 33. {
+            14.
+        } else if r.width() < 40. {
+            12.
+        } else {
+            13.
+        },
+        fg,
+    );
+    response.clicked()
+}
+pub fn panel_button(ui: &mut Ui, r: Rect, id: impl Hash) -> bool {
+    let palette = colors(ui);
+    let response = ui
+        .interact(r, ui.id().with(id), Sense::click())
+        .on_hover_cursor(CursorIcon::PointingHand);
+    fill(
+        ui,
+        r,
+        8,
+        if response.hovered() {
+            palette.line
+        } else {
+            palette.panel
+        },
+    );
+    focus(ui, &response, r);
+    response.clicked()
+}
+
+fn mute_button(ui: &mut Ui, id: impl Hash, r: Rect, muted: bool, label: &str) -> bool {
+    let c = colors(ui);
+    let action = if muted {
+        "Rétablir le son"
+    } else {
+        "Couper le son"
+    };
+    let response = ui
+        .interact(r, ui.id().with(id), Sense::click())
+        .on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text(format!("{action} · {label}"));
+    response.widget_info(|| {
+        WidgetInfo::selected(
+            WidgetType::Checkbox,
+            true,
+            muted,
+            format!("Son coupé · {label}"),
+        )
+    });
+    fill(
+        ui,
+        r,
+        6,
+        if muted {
+            RED
+        } else if response.hovered() {
+            c.line
+        } else {
+            c.button
+        },
+    );
+    let center = r.center();
+    let point = |x, y| center + vec2(x, y);
+    let ink = if muted { c.dark } else { TEXT };
+    let stroke = Stroke::new(1.7_f32, ink);
+    let speaker = [
+        (-8., -3.),
+        (-5., -3.),
+        (-1., -6.),
+        (-1., 6.),
+        (-5., 3.),
+        (-8., 3.),
+    ];
+    ui.painter().add(Shape::closed_line(
+        speaker.map(|(x, y)| point(x, y)).to_vec(),
+        stroke,
+    ));
+    if muted {
+        for dir in [1., -1.] {
+            ui.painter()
+                .line_segment([point(3., -2.5 * dir), point(8., 2.5 * dir)], stroke);
+        }
+    } else {
+        for radius in [4., 8.] {
+            let arc = (0..=8)
+                .map(|k| point(-1., 0.) + Vec2::angled((k as f32 - 4.) * 0.19) * radius)
+                .collect();
+            ui.painter().add(Shape::line(arc, stroke));
+        }
+    }
+    focus(ui, &response, r.expand(1.));
+    response.clicked()
+}
+pub fn device(d: &Option<String>, output: bool) -> String {
+    let Some(s) = d else {
+        return if output {
+            "Choisir la sortie"
+        } else {
+            "Choisir la source"
+        }
+        .into();
+    };
+    let loopback = s.strip_prefix(crate::endpoints::LOOPBACK);
+    if s.contains("Logitech PRO X") {
+        return if loopback.is_some() {
+            "PC · Logitech"
+        } else {
+            "Logitech PRO X"
+        }
+        .into();
+    }
+    if s.contains("Realtek(R)") {
+        return if loopback.is_some() {
+            "PC · Realtek"
+        } else {
+            "Realtek Audio"
+        }
+        .into();
+    }
+    if let Some(name) = loopback {
+        return format!("PC · {}", name.strip_prefix("RustMeeter ").unwrap_or(name));
+    }
+    s.clone()
+}
+pub(super) fn db(g: f32, precision: Precision) -> String {
+    if g <= -60. {
+        return "−∞ dB".into();
+    }
+    let (value, digits) = match precision {
+        Precision::Whole => (g.round(), 0),
+        Precision::Tenth => ((g * 10.).round() / 10., 1),
+    };
+    let sign = if value > 0. {
+        "+"
+    } else if value < 0. {
+        "-"
+    } else {
+        ""
+    };
+    format!("{sign}{:.*} dB", digits, value.abs())
+}
+fn volume_pos(g: f32) -> f32 {
+    if g < -12. {
+        (g + 60.) / 96.
+    } else {
+        (g + 12.) / 48. + 0.5
+    }
+}
+fn volume_at(v: f32) -> f32 {
+    let f = v.clamp(0., 1.);
+    let g = if f < 0.5 {
+        f * 96. - 60.
+    } else {
+        (f - 0.5) * 48. - 12.
+    };
+    (g * 10.).round() / 10.
+}
+pub(super) fn meter(ui: &Ui, r: Rect, level: f32, vertical: bool) {
+    let palette = colors(ui);
+    let fraction = if level > 0. {
+        (1. + level.log10() / 3.).clamp(0., 1.)
+    } else {
+        0.
+    };
+    if current(ui).meter == Meter::Solid {
+        fill(ui, r, 1, palette.line);
+        for (start, end, color) in [
+            (0., 0.8, palette.primary),
+            (0.8, 0.95, AMBER),
+            (0.95, 1., RED),
+        ] {
+            if fraction <= start {
+                break;
+            }
+            let end = fraction.min(end);
+            let band = if vertical {
+                r.with_min_y(r.bottom() - end * r.height())
+                    .with_max_y(r.bottom() - start * r.height())
+            } else {
+                r.with_min_x(r.left() + start * r.width())
+                    .with_max_x(r.left() + end * r.width())
+            };
+            fill(ui, band, 0, color);
+        }
+        return;
+    }
+    let n = if vertical {
+        (r.height() / 5.) as usize
+    } else {
+        (r.width() / 5.) as usize
+    };
+    for k in 0..n {
+        let at = k as f32 / n as f32;
+        let color = if at >= fraction {
+            palette.line
+        } else if at > 0.95 {
+            RED
+        } else if at > 0.8 {
+            AMBER
+        } else {
+            palette.primary
+        };
+        let rect = if vertical {
+            let h = r.height() / n as f32;
+            box_at(r.left(), r.bottom() - h * (k + 1) as f32, r.width(), h - 1.)
+        } else {
+            let w = r.width() / n as f32;
+            box_at(r.left() + w * k as f32, r.top(), w - 1., r.height())
+        };
+        fill(ui, rect, 1, color);
+    }
+}
+fn fader(ui: &mut Ui, r: Rect, id: impl Hash, gain: &mut f32, hue: Color32, vertical: bool) {
+    let prefs = current(ui);
+    let palette = colors(ui);
+    let resp = ui
+        .interact(r, ui.id().with(id), Sense::click_and_drag())
+        .on_hover_cursor(if vertical {
+            CursorIcon::ResizeVertical
+        } else {
+            CursorIcon::ResizeHorizontal
+        });
+    let radius = if vertical { 10. } else { 6. };
+    let len = if vertical { r.height() } else { r.width() } - 2. * radius;
+    if resp.double_clicked() {
+        *gain = 0.
+    } else if prefs.relative_drag {
+        if resp.dragged()
+            && let Some(origin) = ui.input(|input| input.pointer.press_origin())
+            && let Some(p) = resp.interact_pointer_pos()
+        {
+            // Measure from the press, not the rounded value of the previous frame.
+            let start = ui.data_mut(|data| {
+                let position = data.get_temp_mut_or_insert_with(resp.id, || volume_pos(*gain));
+                if resp.drag_started() {
+                    *position = volume_pos(*gain);
+                }
+                *position
+            });
+            let delta = if vertical {
+                origin.y - p.y
+            } else {
+                p.x - origin.x
+            };
+            *gain = volume_at(start + delta / len);
+        }
+    } else if (resp.dragged() || resp.clicked())
+        && let Some(p) = resp.interact_pointer_pos()
+    {
+        let d = if vertical {
+            r.bottom() - p.y
+        } else {
+            p.x - r.left()
+        };
+        *gain = volume_at((d - radius) / len);
+    }
+    let fraction = volume_pos(*gain);
+    let v = len * fraction;
+    let x = r.center().x;
+    let y = r.center().y;
+    if vertical {
+        let base = r.bottom() - radius;
+        fill(
+            ui,
+            box_at(x - 3., r.top() + radius, 6., len),
+            3,
+            palette.dark,
+        );
+        fill(
+            ui,
+            box_at(x - 2., base - v, 4., v),
+            2,
+            hue.gamma_multiply(0.77),
+        );
+        if prefs.show_scale {
+            graduations(ui, x, base, len, hue);
+        }
+        let thumb = Rect::from_center_size(pos2(x, base - v), vec2(28., 22.));
+        fill(ui, thumb, 4, Color32::from_gray(133));
+        fill(
+            ui,
+            thumb.with_max_y(thumb.bottom() - 3.),
+            4,
+            if resp.hovered() {
+                hue
+            } else {
+                Color32::from_gray(200)
+            },
+        );
+        ui.painter().hline(
+            x - 11. ..=x + 11.,
+            thumb.top() + 1.,
+            Stroke::new(1_f32, TEXT),
+        );
+        ui.painter().hline(
+            x - 14. ..=x + 14.,
+            base - v,
+            Stroke::new(2_f32, palette.dark),
+        );
+    } else {
+        fill(
+            ui,
+            box_at(r.left() + radius, y - 2., len, 4.),
+            2,
+            palette.dark,
+        );
+        fill(ui, box_at(r.left() + radius, y - 2., v, 4.), 2, hue);
+        fill(ui, box_at(r.left() + v, y - 9., 12., 18.), 3, TEXT);
+    }
+    focus(ui, &resp, r);
+}
+
+fn graduations(ui: &Ui, x: f32, base: f32, len: f32, hue: Color32) {
+    let palette = colors(ui);
+    for stop in [12., 6., 0., -6., -12., -24., -36., -48., -60.] {
+        let ty = base - len * volume_pos(stop);
+        let major = stop == 0.;
+        let color = if major { hue } else { palette.soft };
+        if len >= 185. || (![6., -6., -36., -48.].contains(&stop) && (len >= 104. || stop != -24.))
+        {
+            let label = if stop == -60. {
+                "−∞".into()
+            } else if stop > 0. {
+                format!("+{stop}")
+            } else {
+                stop.to_string()
+            };
+            right(ui, x - 26., ty, &label, 11., color);
+        }
+        let tick = Stroke::new(
+            if major { 2_f32 } else { 1_f32 },
+            if major { hue } else { BORDER },
+        );
+        ui.painter().hline(x - 17. ..=x - 9., ty, tick);
+        ui.painter().hline(x + 9. ..=x + 17., ty, tick);
+    }
+}
+
+// A row of outputs is 142 points high. Mixed rows start at 200 points.
+#[derive(Clone, Copy, PartialEq)]
+enum StripSize {
+    BusOnly,
+    Compact,
+    Medium,
+    Tall,
+}
+
+impl StripSize {
+    fn new(r: Rect) -> Self {
+        match r.height() {
+            ..180. => Self::BusOnly,
+            ..232. => Self::Compact,
+            ..300. => Self::Medium,
+            _ => Self::Tall,
+        }
+    }
+
+    fn header(self) -> f32 {
+        match self {
+            Self::BusOnly => 57.,
+            Self::Compact => 44.,
+            _ => 63.,
+        }
+    }
+}
+
+struct Level<'a> {
+    gain: &'a mut f32,
+    mute: bool,
+    peak: f32,
+    hue: Color32,
+}
+
+impl Level<'_> {
+    fn show(self, ui: &mut Ui, r: Rect, id: impl Hash, buttons_y: f32) {
+        let x = r.left();
+        let size = StripSize::new(r);
+        let head = r.top() + size.header();
+        let vertical = size == StripSize::Tall;
+        let gain_text = db(*self.gain, current(ui).precision);
+        let y = if size == StripSize::BusOnly {
+            right(
+                ui,
+                r.right() - 10.,
+                r.top() + 18.,
+                &gain_text,
+                14.,
+                if self.mute { RED } else { TEXT },
+            );
+            head + (r.height() - 142.) * 0.5
+        } else {
+            rule(ui, x + 10., r.right() - 10., head);
+            let y = if vertical {
+                head + 35.
+            } else {
+                // Allow 20 points for the gain and 35 for the fader and meter.
+                head + 20. + (buttons_y - head - 55.) * 0.6
+            };
+            center(
+                ui,
+                box_at(x, head, r.width(), y - head),
+                &gain_text,
+                if r.width() < 137. || size == StripSize::Compact {
+                    16.
+                } else {
+                    18.
+                },
+                if self.mute { RED } else { self.hue },
+            );
+            y
+        };
+        let (slider, scale) = if vertical {
+            let cx = r.center().x;
+            let h = buttons_y - 8. - y;
+            (
+                box_at(cx - 25., y, 50., h),
+                box_at(cx + 31., y + 10., 8., h - 20.),
+            )
+        } else {
+            (
+                box_at(x + 10., y, r.width() - 20., 23.),
+                box_at(x + 11., y + 29., r.width() - 22., 6.),
+            )
+        };
+        fader(ui, slider, id, self.gain, self.hue, vertical);
+        meter(ui, scale, self.peak, vertical);
+    }
+}
+
+pub(super) enum ChannelAction {
+    Settings,
+    Applications(&'static str, String),
+}
+
+pub(super) fn channel(
+    ui: &mut Ui,
+    r: Rect,
+    i: usize,
+    p: &mut Profile,
+    peak: f32,
+    available: &[String],
+    applications: &super::applications::Applications,
+) -> Option<ChannelAction> {
+    let palette = colors(ui);
+    let ch = &mut p.channels[i];
+    let x = r.left();
+    let w = r.width();
+    let top = r.top();
+    let bottom = r.bottom();
+    let active = p.inputs[i].is_some();
+    let linked = active && available.contains(p.inputs[i].as_ref().unwrap());
+    let hue = if !active {
+        palette.soft
+    } else if p.inputs[i]
+        .as_deref()
+        .is_some_and(|s| s.starts_with(crate::endpoints::LOOPBACK))
+    {
+        palette.secondary
+    } else {
+        palette.primary
+    };
+    let narrow = w < 137.;
+    fill(ui, r, 10, if active { palette.panel } else { palette.idle });
+    let size = StripSize::new(r);
+    let short = size == StripSize::Compact;
+    let title_y = top + if short { 14. } else { 20. };
+    let icons = if current(ui).show_apps {
+        applications.icons_on(p.inputs[i].as_deref())
+    } else {
+        None
+    };
+    let split = top + if short { 24. } else { 31. };
+    let mut rtop = box_at(x + 2., top + 2., w - 4., size.header() - 3.);
+    if icons.is_some() {
+        rtop.max.y = split;
+    }
+    let choose = ui
+        .interact(rtop, ui.id().with(("settings", i)), Sense::click())
+        .on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text(
+            p.inputs[i]
+                .as_deref()
+                .unwrap_or("Choisir un périphérique et régler les effets"),
+        );
+    if choose.hovered() {
+        fill(ui, rtop, 6, palette.line)
+    }
+    focus(ui, &choose, rtop);
+    let number = box_at(x + 10., title_y - 10., 23., 21.);
+    fill(ui, number, 5, hue.gamma_multiply(0.13));
+    center(ui, number, &format!("{:02}", i + 1), 12., hue);
+    let title = box_at(x + 36., title_y - 14., w - 54., 28.);
+    clipped(
+        ui,
+        title,
+        &p.labels[i],
+        if narrow { 13. } else { 15. },
+        if active { TEXT } else { palette.soft },
+    );
+    right(ui, r.right() - 10., title_y, "›", 19., palette.soft);
+    let mut action = choose.clicked().then_some(ChannelAction::Settings);
+    if let Some(icons) = icons {
+        let row = box_at(x + 4., split, w - 8., top + size.header() - split - 1.);
+        if let Some(clicked) = icons.show(ui, row, i) {
+            action = Some(clicked);
+        }
+    } else {
+        clipped(
+            ui,
+            box_at(x + 2., top + if short { 21. } else { 33. }, w - 4., 24.),
+            &device(&p.inputs[i], false),
+            if narrow { 11. } else { 13. },
+            if active && !linked {
+                AMBER
+            } else {
+                palette.soft
+            },
+        );
+    }
+    let buttons_y = bottom - if short { 96. } else { 110. };
+    let button_h = if short { 24. } else { 29. };
+    Level {
+        gain: &mut ch.gain,
+        mute: ch.mute,
+        peak,
+        hue,
+    }
+    .show(ui, r, ("gain", i), buttons_y);
+    let pad = if w < 115. { 6. } else { 8. };
+    let bw = (w - 2. * pad - 5.) / 2.;
+    if mute_button(
+        ui,
+        ("mute", i),
+        box_at(x + pad, buttons_y, bw, button_h),
+        ch.mute,
+        &p.labels[i],
+    ) {
+        ch.mute ^= true
+    }
+    if button(
+        ui,
+        ("solo", i),
+        box_at(x + pad + bw + 5., buttons_y, bw, button_h),
+        "Solo",
+        if ch.solo { AMBER } else { TEXT },
+        ch.solo,
+    ) {
+        ch.solo ^= true
+    }
+    let routes_y = bottom - if short { 62. } else { 65. };
+    rule(
+        ui,
+        x + pad,
+        r.right() - pad,
+        (buttons_y + button_h + routes_y) * 0.5,
+    );
+    let step = (w - 2. * pad + 3.) / 4.;
+    for (j, name) in BUS.iter().enumerate() {
+        let on = ch.routes[j];
+        let c = if j < 5 {
+            palette.primary
+        } else {
+            palette.secondary
+        };
+        let rt = box_at(
+            x + pad + step * (j % 4) as f32,
+            routes_y + (j / 4) as f32 * 29.,
+            step - 3.,
+            25.,
+        );
+        if button(
+            ui,
+            ("route", i, j),
+            rt,
+            name,
+            if on { c } else { palette.soft },
+            on,
+        ) {
+            ch.routes[j] ^= true;
+        }
+    }
+    action
+}
+
+// A bus row uses the same gain, meter, mute and mono controls as a grid cell.
+// The title is the only settings target, including when a device is missing.
+pub(super) fn bus_row(
+    ui: &mut Ui,
+    r: Rect,
+    i: usize,
+    p: &mut Profile,
+    peak: f32,
+    available: &[String],
+) -> bool {
+    let palette = colors(ui);
+    let output = &p.outputs[i];
+    let connected = output.as_ref().is_some_and(|s| available.contains(s));
+    let hue = if i < 5 {
+        palette.primary
+    } else {
+        palette.secondary
+    };
+    let bus = &mut p.buses[i];
+    let header = box_at(r.left() + 6., r.top() + 1., r.width() - 12., 24.);
+    let hit = ui
+        .interact(header, ui.id().with(("outs", i)), Sense::click())
+        .on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text(
+            output
+                .as_deref()
+                .unwrap_or("Affecter un périphérique à cette sortie"),
+        );
+    if hit.hovered() {
+        fill(ui, header, 6, palette.button)
+    }
+    focus(ui, &hit, header);
+    left(
+        ui,
+        header.left() + 6.,
+        header.center().y,
+        BUS[i],
+        14.,
+        if output.is_some() { hue } else { palette.soft },
+    );
+    let name = header
+        .shrink2(vec2(0., 1.))
+        .with_min_x(header.left() + 32.)
+        .with_max_x(header.right() - 78.);
+    clipped(
+        ui,
+        name,
+        &device(output, true),
+        13.,
+        match (output.is_some(), connected) {
+            (true, false) => AMBER,
+            (true, true) => TEXT,
+            _ => palette.soft,
+        },
+    );
+    right(
+        ui,
+        header.right() - 6.,
+        header.center().y,
+        &db(bus.gain, current(ui).precision),
+        13.,
+        if bus.mute { RED } else { palette.soft },
+    );
+    let cy = (header.bottom() + r.bottom()) * 0.5;
+    let slider = box_at(header.left() + 6., cy - 15., header.width() - 100., 21.);
+    fader(
+        ui,
+        slider,
+        ("busgain", i),
+        &mut bus.gain,
+        if connected { hue } else { palette.soft },
+        false,
+    );
+    meter(
+        ui,
+        box_at(slider.left(), cy + 8., slider.width(), 5.),
+        peak,
+        false,
+    );
+    if mute_button(
+        ui,
+        ("busmute", i),
+        box_at(header.right() - 86., cy - 14., 32., 28.),
+        bus.mute,
+        BUS[i],
+    ) {
+        bus.mute ^= true;
+    }
+    if button(
+        ui,
+        ("busmono", i),
+        box_at(header.right() - 49., cy - 14., 46., 28.),
+        "Mono",
+        if bus.mono { hue } else { palette.soft },
+        bus.mono,
+    ) {
+        bus.mono ^= true;
+    }
+    rule(ui, r.left() + 12., r.right() - 12., r.bottom() - 0.5);
+    hit.clicked()
+}
+
+pub fn master(
+    ui: &mut Ui,
+    r: Rect,
+    i: usize,
+    p: &mut Profile,
+    peak: f32,
+    available: &[String],
+) -> bool {
+    let palette = colors(ui);
+    fill(ui, r, 10, palette.panel);
+    let x = r.left();
+    let y = r.top();
+    let w = r.width();
+    let bus = &mut p.buses[i];
+    let hue = if i < 5 {
+        palette.primary
+    } else {
+        palette.secondary
+    };
+    let set = p.outputs[i].is_some();
+    let active = set && available.contains(p.outputs[i].as_ref().unwrap());
+    let size = StripSize::new(r);
+    let hit = ui
+        .interact(
+            box_at(x, y, w, size.header()),
+            ui.id().with(("outs", i)),
+            Sense::click(),
+        )
+        .on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text(
+            p.outputs[i]
+                .as_deref()
+                .unwrap_or("Affecter un périphérique à cette sortie"),
+        );
+    if hit.hovered() {
+        fill(ui, hit.rect, 9, palette.line)
+    }
+    focus(ui, &hit, hit.rect);
+    let short = size == StripSize::Compact;
+    let title_y = y + if short { 14. } else { 18. };
+    if size == StripSize::BusOnly {
+        left(ui, x + 11., title_y, BUS[i], 16., hue);
+    } else {
+        left(
+            ui,
+            x + 11.,
+            title_y,
+            &format!("Sortie {}", BUS[i]),
+            15.,
+            hue,
+        );
+        right(ui, r.right() - 10., title_y, "›", 19., palette.soft);
+    }
+    clipped(
+        ui,
+        box_at(x + 2., y + if short { 21. } else { 31. }, w - 4., 23.),
+        &device(&p.outputs[i], true),
+        if w < 137. { 11. } else { 13. },
+        if set && !active { AMBER } else { palette.soft },
+    );
+    let buttons_y = r.bottom() - 38.;
+    Level {
+        gain: &mut bus.gain,
+        mute: bus.mute,
+        peak,
+        hue: if set { hue } else { palette.soft },
+    }
+    .show(ui, r, ("busgain", i), buttons_y);
+    let bw = (w - 21.) / 2.;
+    if mute_button(
+        ui,
+        ("busmute", i),
+        box_at(x + 8., buttons_y, bw, 28.),
+        bus.mute,
+        BUS[i],
+    ) {
+        bus.mute ^= true
+    }
+    if button(
+        ui,
+        ("busmono", i),
+        box_at(x + 13. + bw, buttons_y, bw, 28.),
+        "Mono",
+        if bus.mono { hue } else { palette.soft },
+        bus.mono,
+    ) {
+        bus.mono ^= true
+    }
+    hit.clicked()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::settings::{Preferences, install};
+    use super::*;
+
+    fn pointer(input: Rect, output: Rect, p: &mut Profile) -> impl FnMut(f32, f32) -> (bool, bool) {
+        let ctx = Context::default();
+        let mut frame = move |events: Vec<Event>| {
+            let mut selected = (false, false);
+            let _ = ctx.run(
+                RawInput {
+                    screen_rect: Some(box_at(0., 0., 1000., 700.)),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    CentralPanel::default().show(ctx, |ui| {
+                        selected.0 =
+                            channel(ui, input, 0, p, 0., &[], &Default::default()).is_some();
+                        selected.1 = master(ui, output, 0, p, 0., &[]);
+                    });
+                },
+            );
+            selected
+        };
+        frame(vec![]);
+        move |x, y| {
+            let pos = pos2(x, y);
+            let button = |pressed| Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            frame(vec![Event::PointerMoved(pos), button(true)]);
+            frame(vec![button(false)])
+        }
+    }
+
+    #[test]
+    fn wide_bus_title_mute_and_mono_targets_are_independent() {
+        let ctx = Context::default();
+        let mut p = Profile::default();
+        let original = p.buses[0].gain;
+        {
+            let mut frame = |events| {
+                let mut selected = false;
+                let _ = ctx.run(
+                    RawInput {
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        CentralPanel::default().show(ctx, |ui| {
+                            selected = bus_row(ui, box_at(20., 20., 268., 60.), 0, &mut p, 0., &[]);
+                        });
+                    },
+                );
+                selected
+            };
+            frame(vec![]);
+            let mut press = |x, y| {
+                let pos = pos2(x, y);
+                let key = |pressed| Event::PointerButton {
+                    pos,
+                    pressed,
+                    button: PointerButton::Primary,
+                    modifiers: Modifiers::NONE,
+                };
+                frame(vec![Event::PointerMoved(pos), key(true)]);
+                frame(vec![key(false)])
+            };
+            assert!(press(75., 30.));
+            assert!(!press(211., 62.));
+            assert!(!press(253., 62.));
+        }
+        assert_eq!(p.buses[0].gain, original);
+        assert!(p.buses[0].mute && p.buses[0].mono);
+        assert!(p.buses[1..].iter().all(|b| !b.mute && !b.mono));
+    }
+
+    #[test]
+    fn pointer_settings_mute_route_and_output() {
+        let mut p = Profile::default();
+        {
+            let mut click = pointer(
+                box_at(20., 20., 150., 410.),
+                box_at(20., 455., 150., 142.),
+                &mut p,
+            );
+            assert_eq!(click(53., 46.), (true, false));
+            click(45., 332.);
+            click(45., 377.);
+            click(50., 571.);
+        }
+        assert!(p.channels[0].mute);
+        assert!(!p.channels[0].routes[0]);
+        assert!(p.buses[0].mute);
+    }
+
+    #[test]
+    fn compact_input_and_tall_bus_keep_separate_targets() {
+        let mut p = Profile::default();
+        {
+            let mut click = pointer(
+                box_at(20., 20., 108., 200.),
+                box_at(140., 20., 108., 300.),
+                &mut p,
+            );
+            assert_eq!(click(45., 35.), (true, false));
+            assert_eq!(click(194., 35.), (false, true));
+            assert_eq!(click(74., 98.), (false, false));
+            click(48., 136.);
+            click(100., 136.);
+            for y in [170., 199.] {
+                for x in [37., 62., 86., 111.] {
+                    click(x, y);
+                }
+            }
+            assert_eq!(click(194., 128.), (false, false));
+            click(170., 296.);
+            click(218., 296.);
+        }
+        assert_eq!(p.channels[0].gain, -12.);
+        assert!(p.channels[0].mute && p.channels[0].solo);
+        assert_eq!(
+            p.channels[0].routes,
+            [false, true, true, true, true, true, true, true]
+        );
+        assert_eq!(p.buses[0].gain, 12.);
+        assert!(p.buses[0].mute && p.buses[0].mono);
+    }
+
+    #[test]
+    fn narrow_strip_keeps_every_send_label_legible() {
+        let ctx = Context::default();
+        let mut p = Profile::default();
+        let output = ctx.run(RawInput::default(), |ctx| {
+            CentralPanel::default().show(ctx, |ui| {
+                channel(
+                    ui,
+                    box_at(20., 20., 108., 200.),
+                    0,
+                    &mut p,
+                    0.,
+                    &[],
+                    &Default::default(),
+                );
+            });
+        });
+        let mut labels = Vec::new();
+        for item in output.shapes {
+            if let Shape::Text(text) = item.shape
+                && BUS.contains(&text.galley.text())
+            {
+                assert!(!text.galley.elided, "{}", text.galley.text());
+                labels.push(text.galley.text().to_owned());
+            }
+        }
+        assert_eq!(labels, BUS);
+    }
+
+    #[test]
+    fn fader_scale_roundtrip() {
+        for n in -600..=120 {
+            let g = n as f32 / 10.;
+            assert_eq!(super::volume_at(super::volume_pos(g)), g);
+        }
+    }
+
+    #[test]
+    fn gain_labels_keep_silence_and_never_show_signed_zero() {
+        assert_eq!(db(-60., Precision::Whole), "−∞ dB");
+        assert_eq!(db(-0.4, Precision::Whole), "0 dB");
+        assert_eq!(db(0.1, Precision::Whole), "0 dB");
+        assert_eq!(db(-0.4, Precision::Tenth), "-0.4 dB");
+        assert_eq!(db(1.7, Precision::Whole), "+2 dB");
+        assert_eq!(db(1.7, Precision::Tenth), "+1.7 dB");
+    }
+
+    #[test]
+    fn relative_faders_ignore_single_click_and_drag_from_the_current_level() {
+        for vertical in [false, true] {
+            let ctx = Context::default();
+            let mut prefs = Preferences::default();
+            assert!(!prefs.relative_drag);
+            prefs.relative_drag = true;
+            install(&ctx, prefs);
+            let mut gain = -12.;
+            let mut frame = |events| {
+                let _ = ctx.run(
+                    RawInput {
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        CentralPanel::default().show(ctx, |ui| {
+                            // 96 points of travel on either axis after thumb margins.
+                            fader(
+                                ui,
+                                box_at(20., 20., 108., 116.),
+                                "test",
+                                &mut gain,
+                                TEXT,
+                                vertical,
+                            );
+                        });
+                    },
+                );
+                gain
+            };
+            let press = |pos, pressed| Event::PointerButton {
+                pos,
+                pressed,
+                button: PointerButton::Primary,
+                modifiers: Modifiers::NONE,
+            };
+            let origin = pos2(42., 100.);
+            let step = if vertical {
+                vec2(0., -12.)
+            } else {
+                vec2(12., 0.)
+            };
+            frame(vec![]);
+            frame(vec![Event::PointerMoved(origin), press(origin, true)]);
+            assert_eq!(frame(vec![press(origin, false)]), -12.);
+            frame(vec![press(origin, true)]);
+            assert_eq!(frame(vec![Event::PointerMoved(origin + step)]), -6.);
+            assert_eq!(frame(vec![Event::PointerMoved(origin - step)]), -24.);
+            assert_eq!(frame(vec![press(origin - step, false)]), -24.);
+        }
+    }
+}

@@ -1,0 +1,412 @@
+{
+  "name": "Patou",
+  "midi_in": "nanoKONTROL2",
+  "midi_out": "nanoKONTROL2",
+  "limit_midi": true,
+  "led_feedback": true,
+  "toggle_hardware": false,
+  "bindings": [
+    {
+      "id": "InGainFader1",
+      "status": 176,
+      "cc": 0,
+      "feedback": false,
+      "on": 127,
+      "off": 0
+    },
+    {
+      "id": "InGainFader2",
+      "status": 176,
+      "cc": 7,
+      "feedback": false,
+      "on": 127,
+      "off": 0
+    },
+    {
+      "id": "VInGainFader1",
+      "status": 176,
+      "cc": 1,
+      "feedback": false,
+      "on": 127,
+      "off": 0
+    },
+    {
+      "id": "VInGainFader2",
+      "status": 176,
+      "cc": 2,
+      "feedback": false,
+      "on": 127,
+      "off": 0
+    },
+    {
+      "id": "VInGainFader3",
+      "status": 176,
+      "cc": 3,
+      "feedback": false,
+      "on": 127,
+      "off": 0
+    },
+    {
+      "id": "InMute1",
+      "status": 176,
+      "cc": 48,
+      "feedback": true,
+      "on": 127,
+      "off": 0
+    },
+    {
+      "id": "InMute2",
+      "status": 176,
+      "cc": 55,
+      "feedback": true,
+      "on": 127,
+      "off": 0
+    },
+    {
+      "id": "VInMute1",
+      "status": 176,
+      "cc": 49,
+      "feedback": true,
+      "on": 127,
+      "off": 0
+    },
+    {
+      "id": "VInMute2",
+      "status": 176,
+      "cc": 50,
+      "feedback": true,
+      "on": 127,
+      "off": 0
+    },
+    {
+      "id": "VInMute3",
+      "status": 176,
+      "cc": 51,
+      "feedback": true,
+      "on": 127,
+      "off": 0
+    },
+    {
+      "id": "Strip1A2",
+      "status": 176,
+      "cc": 64,
+      "feedback": true,
+      "on": 127,
+      "off": 0
+    },
+    {
+      "id": "Strip2A1",
+      "status": 176,
+      "cc": 39,
+      "feedback": true,
+      "on": 127,
+      "off": 0
+    },
+    {
+      "id": "Strip2A2",
+      "status": 176,
+      "cc": 71,
+      "feedback": true,
+      "on": 127,
+      "off": 0
+    },
+    {
+      "id": "Strip6A1",
+      "status": 176,
+      "cc": 33,
+      "feedback": true,
+      "on": 127,
+      "off": 0
+    },
+    {
+      "id": "Strip6A2",
+      "status": 176,
+      "cc": 65,
+      "feedback": true,
+      "on": 127,
+      "off": 0
+    },
+    {
+      "id": "Strip7A1",
+      "status": 176,
+      "cc": 34,
+      "feedback": true,
+      "on": 127,
+      "off": 0
+    },
+    {
+      "id": "Strip7A2",
+      "status": 176,
+      "cc": 66,
+      "feedback": true,
+      "on": 127,
+      "off": 0
+    },
+    {
+      "id": "Strip7B1",
+      "status": 176,
+      "cc": 32,
+      "feedback": true,
+      "on": 127,
+      "off": 0
+    },
+    {
+      "id": "Strip8A1",
+      "status": 176,
+      "cc": 35,
+      "feedback": true,
+      "on": 127,
+      "off": 0
+    },
+    {
+      "id": "Strip8A2",
+      "status": 176,
+      "cc": 67,
+      "feedback": true,
+      "on": 127,
+      "off": 0
+    },
+    {
+      "id": "OutGainFader1",
+      "status": 176,
+      "cc": 16,
+      "feedback": false,
+      "on": 127,
+      "off": 0
+    },
+    {
+      "id": "OutGainFader2",
+      "status": 176,
+      "cc": 17,
+      "feedback": false,
+      "on": 127,
+      "off": 0
+    }
+  ],
+  "labels": [
+    "Micro",
+    "Ligne",
+    "Entrée 3",
+    "Entrée 4",
+    "Entrée 5",
+    "MASTER",
+    "AUX",
+    "EXTRA"
+  ],
+  "inputs": [
+    null,
+    null,
+    null,
+    null,
+    null,
+    "Écoute PC · RustMeeter MASTER",
+    "Écoute PC · RustMeeter AUX",
+    "Écoute PC · RustMeeter EXTRA"
+  ],
+  "outputs": [
+    null,
+    null,
+    null,
+    null,
+    null,
+    "RustMeeter Send B1",
+    null,
+    null
+  ],
+  "channels": [
+    {
+      "gain": -0.5,
+      "mute": true,
+      "mono": false,
+      "pan": 0.0,
+      "solo": false,
+      "gate": -80.0,
+      "comp": 0.0,
+      "routes": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+        false,
+        false
+      ]
+    },
+    {
+      "gain": -22.2,
+      "mute": false,
+      "mono": false,
+      "pan": 0.0,
+      "solo": false,
+      "gate": -80.0,
+      "comp": 0.0,
+      "routes": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    {
+      "gain": 0.0,
+      "mute": false,
+      "mono": false,
+      "pan": 0.0,
+      "solo": false,
+      "gate": -80.0,
+      "comp": 0.0,
+      "routes": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    {
+      "gain": 0.0,
+      "mute": false,
+      "mono": false,
+      "pan": 0.0,
+      "solo": false,
+      "gate": -80.0,
+      "comp": 0.0,
+      "routes": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    {
+      "gain": 0.0,
+      "mute": false,
+      "mono": false,
+      "pan": 0.0,
+      "solo": false,
+      "gate": -80.0,
+      "comp": 0.0,
+      "routes": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    {
+      "gain": -27.4,
+      "mute": false,
+      "mono": false,
+      "pan": 0.0,
+      "solo": false,
+      "gate": -80.0,
+      "comp": 0.0,
+      "routes": [
+        true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    {
+      "gain": -40.2,
+      "mute": false,
+      "mono": false,
+      "pan": 0.0,
+      "solo": false,
+      "gate": -80.0,
+      "comp": 0.0,
+      "routes": [
+        true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    {
+      "gain": -27.9,
+      "mute": false,
+      "mono": false,
+      "pan": 0.0,
+      "solo": false,
+      "gate": -80.0,
+      "comp": 0.0,
+      "routes": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    }
+  ],
+  "buses": [
+    {
+      "gain": 0.0,
+      "mute": false,
+      "mono": false
+    },
+    {
+      "gain": 0.0,
+      "mute": false,
+      "mono": false
+    },
+    {
+      "gain": 0.0,
+      "mute": false,
+      "mono": false
+    },
+    {
+      "gain": 0.0,
+      "mute": false,
+      "mono": false
+    },
+    {
+      "gain": 0.0,
+      "mute": false,
+      "mono": false
+    },
+    {
+      "gain": 0.0,
+      "mute": false,
+      "mono": false
+    },
+    {
+      "gain": 0.0,
+      "mute": false,
+      "mono": false
+    },
+    {
+      "gain": 0.0,
+      "mute": false,
+      "mono": false
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+/target/
+/work/
+/outputs/
+/rust/research/
+Session.json
+Disposition.json
+Preferences.json
+IconesApplications.json
+RoutagesEnAttente.json
+RepliWindows.json
+audit.json
+*.tmp
+*.pdb

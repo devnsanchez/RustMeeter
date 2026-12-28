@@ -1,0 +1,645 @@
+use super::*;
+use crate::app_audio::{self, App, Change, Destination, Snapshot};
+use std::{collections::HashMap, sync::mpsc};
+
+mod strip;
+
+const REFRESH: Duration = Duration::from_secs(4);
+const COLS: usize = endpoints::SOURCES.len() + 1;
+type Reply = (bool, Result<Snapshot, String>);
+
+struct Worker {
+    request: mpsc::Sender<Option<Change>>,
+    updates: mpsc::Receiver<Reply>,
+}
+
+impl Worker {
+    // Keep monitoring deferred choices while the console is minimized. One
+    // worker serializes all scans and writes. The audio and MIDI threads never
+    // wait for windows, processes, icons or the UI.
+    fn start(ctx: Context) -> std::io::Result<Self> {
+        let (request, commands) = mpsc::channel::<Option<Change>>();
+        let (replies, updates) = mpsc::sync_channel(2);
+        std::thread::Builder::new()
+            .name("RustMeeter · Applications".into())
+            .spawn(move || {
+                let mut cached = std::collections::HashSet::new();
+                let mut command = None;
+                loop {
+                    let action = command.is_some();
+                    let result = app_audio::inspect(command.take(), &cached);
+                    let waiting = result
+                        .as_ref()
+                        .is_ok_and(|s| s.apps.iter().any(|a| a.waiting && a.actual.is_empty()));
+                    let paths = result
+                        .as_ref()
+                        .ok()
+                        .map(|s| s.apps.iter().map(|a| a.path.clone()).collect());
+                    let delivered = if action {
+                        replies.send((true, result)).is_ok()
+                    } else {
+                        match replies.try_send((false, result)) {
+                            Ok(()) => true,
+                            Err(mpsc::TrySendError::Full(_)) => false,
+                            Err(mpsc::TrySendError::Disconnected(_)) => break,
+                        }
+                    };
+                    if delivered {
+                        if let Some(paths) = paths {
+                            cached = paths;
+                        }
+                        ctx.request_repaint();
+                    }
+                    let next = Instant::now() + REFRESH;
+                    loop {
+                        let remaining = next.saturating_duration_since(Instant::now());
+                        let wait = if waiting {
+                            remaining.min(Duration::from_millis(350))
+                        } else {
+                            remaining
+                        };
+                        match commands.recv_timeout(wait) {
+                            Ok(change) => {
+                                command = change;
+                                break;
+                            }
+                            Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                            Err(mpsc::RecvTimeoutError::Timeout) => {
+                                if Instant::now() >= next
+                                    || (waiting && app_audio::ready_to_route())
+                                {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+            })?;
+        Ok(Self { request, updates })
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Applications {
+    // Opaque per-run routing keys keep private executable paths out of replies.
+    ids: std::collections::hash_map::RandomState,
+    snapshot: Option<Snapshot>,
+    icons: HashMap<String, Option<TextureHandle>>,
+    worker: Option<Worker>,
+    pending: Option<String>,
+    notice: Option<Result<String, String>>,
+    focus: Option<&'static str>,
+    search: String,
+    reset_scroll: bool,
+}
+
+impl Applications {
+    fn app_id(&self, app: &App) -> String {
+        use std::hash::BuildHasher;
+        format!("{:016x}", self.ids.hash_one(&app.path))
+    }
+
+    pub(super) fn pilot_state(&self) -> serde_json::Value {
+        use serde_json::json;
+        let Some(snapshot) = &self.snapshot else {
+            return json!({"ready":false, "notice":self.notice});
+        };
+        let apps: Vec<_> = snapshot
+            .apps
+            .iter()
+            .map(|app| {
+                json!({
+                    "id":self.app_id(app), "name":app.name, "active":app.active,
+                    "selectable":app.selection.is_some(), "waiting":app.waiting,
+                    "actual":app.actual, "outputs":app.outputs,
+                    "selected":app.selected.map(destination_id)
+                })
+            })
+            .collect();
+        let destinations: Vec<_> = columns()
+            .enumerate()
+            .filter(|(i, _)| available(snapshot, *i))
+            .map(|(_, dest)| destination_id(dest))
+            .collect();
+        json!({"ready":true, "apps":apps, "destinations":destinations,
+               "pending":self.pending, "notice":self.notice})
+    }
+
+    pub(super) fn pilot_route(&mut self, id: &str, target: &str) -> Result<(), String> {
+        if self.pending.is_some() {
+            return Err("Routage en cours. Relis apps.list avant une nouvelle demande.".into());
+        }
+        let snapshot = self.snapshot.as_ref().ok_or("Détection en cours.")?;
+        let mut rows = snapshot.apps.iter().filter(|app| self.app_id(app) == id);
+        let app = rows.next().ok_or("Application absente. Relis apps.list.")?;
+        if rows.next().is_some() {
+            return Err("Identifiant ambigu.".into());
+        }
+        let selection = app
+            .selection
+            .clone()
+            .ok_or("Application protégée ou indisponible.")?;
+        let (_, destination) = columns()
+            .enumerate()
+            .find(|(i, d)| destination_id(*d) == target && available(snapshot, *i))
+            .ok_or("Destination inconnue ou indisponible.")?;
+        self.worker
+            .as_ref()
+            .ok_or("Détection indisponible.")?
+            .request
+            .send(Some(Change {
+                selection,
+                destination,
+            }))
+            .map_err(|_| "Détection interrompue.")?;
+        self.pending = Some(format!("{}  ·  {}", app.name, destination.label()));
+        Ok(())
+    }
+
+    pub(super) fn open(&mut self, focus: Option<&'static str>) {
+        self.focus = focus;
+        self.search.clear();
+        self.reset_scroll = true;
+        self.refresh();
+    }
+
+    pub(super) fn open_strip(&mut self, source: &'static str, app: String) {
+        self.open(Some(source));
+        self.search = app;
+    }
+
+    pub(super) fn refresh(&mut self) {
+        self.notice = None;
+        if let Some(worker) = &self.worker {
+            let _ = worker.request.send(None);
+        }
+    }
+
+    pub(super) fn update(&mut self, ctx: &Context) {
+        if self.worker.is_none() {
+            match Worker::start(ctx.clone()) {
+                Ok(worker) => self.worker = Some(worker),
+                Err(e) => {
+                    self.notice = Some(Err(e.to_string()));
+                    return;
+                }
+            }
+        }
+        // Never move a row or change the process underneath a pointer press.
+        if ctx.input(|i| i.pointer.any_down() || i.pointer.any_released()) {
+            ctx.request_repaint_after(Duration::from_millis(40));
+            return;
+        }
+        let reply = self.worker.as_ref().unwrap().updates.try_recv();
+        let (action, result) = match reply {
+            Ok(reply) => reply,
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.pending = None;
+                self.worker = None;
+                self.notice = Some(Err(
+                    "La détection des applications a été interrompue.".into()
+                ));
+                return;
+            }
+        };
+        let confirmation = if action { self.pending.take() } else { None };
+        match result {
+            Ok(mut snapshot) => {
+                self.notice = snapshot.warning.take().map(Err).or_else(|| {
+                    confirmation.map(|message| Ok(format!("Choix enregistré  ·  {message}")))
+                });
+                let paths: std::collections::HashSet<_> =
+                    snapshot.apps.iter().map(|a| a.path.as_str()).collect();
+                self.icons.retain(|path, _| paths.contains(path.as_str()));
+                for app in &mut snapshot.apps {
+                    self.icons.entry(app.path.clone()).or_insert_with(|| {
+                        let pixels = app.icon.take()?;
+                        let image = ColorImage::from_rgba_unmultiplied([32, 32], &pixels);
+                        Some(ctx.load_texture("icône", image, TextureOptions::LINEAR))
+                    });
+                }
+                self.snapshot = Some(snapshot);
+            }
+            Err(e) => self.notice = Some(Err(e)),
+        }
+        ctx.request_repaint();
+    }
+
+    pub(super) fn show(&mut self, ui: &mut Ui, r: Rect, mix: &Profile) {
+        let palette = settings::colors(ui);
+        let top = r.top();
+        left(ui, r.left(), top + 23., "Applications", 23., TEXT);
+        if let Some(snapshot) = &self.snapshot {
+            let count = snapshot.apps.len();
+            let active = snapshot.apps.iter().filter(|app| app.active).count();
+            left(
+                ui,
+                r.left() + 145.,
+                top + 24.,
+                &format!("{count} en cours  ·  {active} en lecture"),
+                14.,
+                palette.primary,
+            );
+        }
+        left(
+            ui,
+            r.left(),
+            top + 54.,
+            "Clique sur une case pour choisir la sortie, même avant le premier son.",
+            14.,
+            palette.soft,
+        );
+        let find = box_at(r.right() - 268., top + 12., 268., 36.);
+        let changed = ui
+            .put(
+                find,
+                TextEdit::singleline(&mut self.search)
+                    .hint_text("Rechercher une application…")
+                    .margin(vec2(12., 8.))
+                    .desired_width(268.),
+            )
+            .changed();
+        let area = r.with_min_y(top + 79.).with_max_y(r.bottom() - 44.);
+        let mut request = None;
+        if let Some(snapshot) = &self.snapshot {
+            let layout = Layout::new(area);
+            layout.header(ui, mix, snapshot, self.focus);
+            let query = self.search.trim().to_lowercase();
+            let list = area.with_min_y(area.top() + 64.);
+            let reset = std::mem::take(&mut self.reset_scroll) || changed;
+            ui.scope_builder(UiBuilder::new().max_rect(list), |ui| {
+                let mut scroll = ScrollArea::vertical()
+                    .id_salt("app-list")
+                    .auto_shrink([false, false]);
+                if reset {
+                    scroll = scroll.vertical_scroll_offset(0.);
+                }
+                scroll.show(ui, |ui| {
+                    request = self.rows(ui, list, &layout, snapshot, &query);
+                });
+            });
+        } else {
+            center(
+                ui,
+                area,
+                if self.worker.is_some() {
+                    "Recherche des applications en cours…"
+                } else {
+                    "Liste indisponible. Clique sur Actualiser pour réessayer."
+                },
+                15.,
+                palette.soft,
+            );
+        }
+        if let Some((message, change)) = request
+            && let Some(worker) = &self.worker
+            && worker.request.send(Some(change)).is_ok()
+        {
+            self.pending = Some(message);
+            ui.ctx().request_repaint();
+        }
+        let status = r.with_min_y(r.bottom() - 38.);
+        let (text, color) = if let Some(pending) = &self.pending {
+            (pending.as_str(), palette.primary)
+        } else if let Some(notice) = &self.notice {
+            match notice {
+                Ok(text) => (text.as_str(), palette.primary),
+                Err(text) => (text.as_str(), RED),
+            }
+        } else if self
+            .snapshot
+            .as_ref()
+            .is_some_and(|s| s.available.contains(&false))
+        {
+            (
+                "Certaines sorties RustMeeter sont absentes ou en double.",
+                AMBER,
+            )
+        } else {
+            (
+                "Si le son ne suit pas, choisis « Par défaut » dans l’application concernée puis relance la lecture.",
+                palette.soft,
+            )
+        };
+        label(ui, status, text, 14., color);
+    }
+
+    fn rows(
+        &self,
+        ui: &mut Ui,
+        list: Rect,
+        layout: &Layout,
+        snapshot: &Snapshot,
+        query: &str,
+    ) -> Option<(String, Change)> {
+        let palette = settings::colors(ui);
+        let mut request = None;
+        let mut empty = true;
+        for app in snapshot.apps.iter().filter(|a| {
+            query.is_empty()
+                || a.name.to_lowercase().contains(query)
+                || std::path::Path::new(&a.path)
+                    .file_name()
+                    .is_some_and(|s| s.to_string_lossy().to_lowercase().contains(query))
+        }) {
+            empty = false;
+            let (_, band) = ui.allocate_space(vec2(ui.available_width(), 65.));
+            if !ui.is_rect_visible(band) {
+                continue;
+            }
+            let icon = self.icons.get(&app.path).and_then(Option::as_ref);
+            layout.application(ui, band, app, icon);
+            for (i, dest) in columns().enumerate() {
+                let cell = layout.cell(band, i).shrink2(vec2(3., 9.));
+                let enabled =
+                    self.pending.is_none() && available(snapshot, i) && app.selection.is_some();
+                if route_button(ui, cell, app, dest, enabled)
+                    && let Some(selection) = &app.selection
+                {
+                    let message = format!("{}  ·  {}", app.name, dest.label());
+                    let change = Change {
+                        selection: selection.clone(),
+                        destination: dest,
+                    };
+                    request = Some((message, change));
+                }
+            }
+        }
+        if empty {
+            let hint = if query.is_empty() {
+                "Aucune application détectée dans cette session."
+            } else {
+                "Aucune application ne correspond à la recherche."
+            };
+            center(ui, list, hint, 15., palette.soft);
+        }
+        request
+    }
+}
+
+fn columns() -> impl Iterator<Item = Destination> {
+    std::iter::once(Destination::Default).chain(endpoints::SOURCES.map(Destination::Ondes))
+}
+
+fn destination_id(d: Destination) -> &'static str {
+    if d == Destination::Default {
+        "default"
+    } else {
+        d.label()
+    }
+}
+
+fn available(snapshot: &Snapshot, col: usize) -> bool {
+    col == 0 || snapshot.available[col - 1]
+}
+
+fn label(ui: &Ui, r: Rect, text: &str, size: f32, color: Color32) {
+    let mut job =
+        text::LayoutJob::simple_singleline(text.to_owned(), FontId::proportional(size), color);
+    job.wrap = text::TextWrapping::truncate_at_width(r.width());
+    let galley = ui.painter().layout_job(job);
+    ui.painter().galley(
+        pos2(r.left(), r.center().y - galley.size().y / 2.),
+        galley,
+        color,
+    );
+}
+
+struct Layout {
+    area: Rect,
+    output_x: f32,
+    first: f32,
+    width: f32,
+}
+
+impl Layout {
+    fn new(area: Rect) -> Self {
+        let output_x = area.left() + (area.width() * 0.225).clamp(207., 325.);
+        let first = output_x + (area.width() * 0.155).clamp(144., 245.);
+        Self {
+            area,
+            output_x,
+            first,
+            width: (area.right() - 18. - first) / COLS as f32,
+        }
+    }
+    fn cell(&self, band: Rect, i: usize) -> Rect {
+        box_at(
+            self.first + i as f32 * self.width,
+            band.top(),
+            self.width,
+            band.height(),
+        )
+    }
+    fn header(&self, ui: &Ui, profile: &Profile, snapshot: &Snapshot, focus: Option<&str>) {
+        let palette = settings::colors(ui);
+        let band = self.area.with_max_y(self.area.top() + 54.);
+        left(
+            ui,
+            band.left() + 14.,
+            band.center().y,
+            "APPLICATION",
+            12.,
+            palette.soft,
+        );
+        left(
+            ui,
+            self.output_x,
+            band.center().y,
+            "SORTIE UTILISÉE",
+            12.,
+            palette.soft,
+        );
+        for (i, dest) in columns().enumerate() {
+            let rect = self.cell(band, i).shrink2(vec2(3., 0.));
+            let focused = matches!(dest, Destination::Ondes(name) if Some(name) == focus);
+            if focused {
+                fill(ui, rect, 8, palette.primary.gamma_multiply(0.13));
+            }
+            let color = if !available(snapshot, i) {
+                AMBER
+            } else if focused {
+                palette.primary
+            } else {
+                TEXT
+            };
+            clipped(ui, rect.translate(vec2(0., -10.)), dest.label(), 14., color);
+            let sub = if !available(snapshot, i) {
+                "Indisponible".to_string()
+            } else {
+                match dest {
+                    Destination::Default => "Windows".into(),
+                    Destination::Ondes(name) => track_label(profile, name),
+                }
+            };
+            clipped(ui, rect.translate(vec2(0., 10.)), &sub, 12., palette.soft);
+        }
+    }
+    fn application(&self, ui: &mut Ui, band: Rect, app: &App, icon: Option<&TextureHandle>) {
+        let palette = settings::colors(ui);
+        let band = band.with_max_x(self.area.right() - 13.);
+        let cy = band.center().y;
+        let x = band.left() + 14.;
+        fill(ui, band, 10, palette.panel);
+        let badge = box_at(x, cy - 15., 30., 30.);
+        if let Some(icon) = icon {
+            ui.painter().image(
+                icon.id(),
+                badge,
+                Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+                Color32::WHITE,
+            );
+        } else {
+            fill(ui, badge, 7, palette.line);
+            center(
+                ui,
+                badge,
+                &app.name.chars().take(1).collect::<String>().to_uppercase(),
+                16.,
+                TEXT,
+            );
+        }
+        let title = box_at(x + 42., cy - 20., self.output_x - x - 53., 21.);
+        label(ui, title, &app.name, 15., TEXT);
+        let (status, color) = if app.selection.is_none() {
+            ("Accès indisponible", AMBER)
+        } else if app.waiting && !app.actual.is_empty() {
+            ("Sortie indisponible", AMBER)
+        } else if app.waiting {
+            ("Au premier son", palette.secondary)
+        } else if app.selected.is_none() {
+            ("Réglage personnalisé", AMBER)
+        } else if app.active {
+            ("En lecture", palette.primary)
+        } else if !app.actual.is_empty() {
+            ("En pause", palette.soft)
+        } else if matches!(app.selected, Some(Destination::Ondes(_))) {
+            ("Dernier choix", palette.soft)
+        } else if app.window {
+            ("Ouverte", palette.soft)
+        } else {
+            ("Arrière-plan", palette.soft)
+        };
+        label(ui, title.translate(vec2(0., 21.)), status, 12., color);
+        let mismatch = app.active
+            && matches!(app.selected, Some(Destination::Ondes(name)) if name != app.actual);
+        let output = box_at(
+            self.output_x,
+            cy - 10.,
+            self.first - self.output_x - 8.,
+            20.,
+        );
+        label(
+            ui,
+            output.translate(vec2(0., if mismatch { -10. } else { 0. })),
+            if app.actual.is_empty() {
+                "Sans audio"
+            } else {
+                &app.actual
+            },
+            14.,
+            if app.active { TEXT } else { palette.soft },
+        );
+        if mismatch {
+            label(
+                ui,
+                output.translate(vec2(0., 11.)),
+                "Relance la lecture",
+                12.,
+                AMBER,
+            );
+        }
+        ui.interact(
+            band.with_max_x(self.first),
+            ui.id().with(("app-info", &app.path)),
+            Sense::hover(),
+        )
+        .on_hover_text(format!("{}\n{}\n{}", app.path, app.actual, app.detail).trim());
+    }
+}
+
+fn track_label(profile: &Profile, name: &str) -> String {
+    let Some(i) = profile
+        .inputs
+        .iter()
+        .position(|n| n.as_deref().and_then(endpoints::identify) == Some(name))
+    else {
+        return "Sans piste".into();
+    };
+    let label = profile.labels[i].trim();
+    if !label.is_empty() && label != name.trim_start_matches("RustMeeter ") {
+        label.into()
+    } else if let Some(cc) = korg_fader(profile, i) {
+        format!("Tranche {}", cc + 1)
+    } else {
+        format!("Entrée {:02}", i + 1)
+    }
+}
+
+fn route_button(ui: &mut Ui, rect: Rect, app: &App, dest: Destination, enabled: bool) -> bool {
+    let palette = settings::colors(ui);
+    let checked = app.selected == Some(dest);
+    let active = enabled && !checked;
+    let id = ui.id().with(("app-route", &app.path, dest.label()));
+    let mut response = ui.interact(
+        rect,
+        id,
+        if active {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    if active {
+        response = response.on_hover_cursor(CursorIcon::PointingHand);
+    }
+    let hue = if dest == Destination::Default {
+        palette.secondary
+    } else {
+        palette.primary
+    };
+    fill(
+        ui,
+        rect,
+        7,
+        if checked {
+            hue.gamma_multiply(0.16)
+        } else if active && response.hovered() {
+            palette.line
+        } else {
+            palette.bg
+        },
+    );
+    let c = rect.center();
+    if checked {
+        ui.painter().rect_stroke(
+            rect,
+            7,
+            Stroke::new(1_f32, hue.gamma_multiply(0.6)),
+            StrokeKind::Inside,
+        );
+        ui.painter().add(Shape::line(
+            vec![c + vec2(-7., 0.), c + vec2(-2., 5.), c + vec2(7., -5.)],
+            Stroke::new(2.4_f32, hue),
+        ));
+    } else if active && response.hovered() {
+        center(ui, rect, dest.label(), 13., TEXT);
+    } else {
+        ui.painter().circle_stroke(
+            c,
+            5.,
+            Stroke::new(
+                1.3_f32,
+                if enabled {
+                    palette.soft.gamma_multiply(0.6)
+                } else {
+                    palette.line
+                },
+            ),
+        );
+    }
+    response
+        .on_hover_text(format!("{}  ·  {}", app.name, dest.label()))
+        .clicked()
+}

@@ -1,0 +1,27 @@
+#pragma code_page(65001)
+1 ICON "assets/RustMeeter.ico"
+1 24 "assets/RustMeeter.manifest"
+
+1 VERSIONINFO
+FILEVERSION APP_VERSION
+PRODUCTVERSION APP_VERSION
+FILEOS 0x40004
+FILETYPE 1
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040c04b0"
+        BEGIN
+            VALUE "FileDescription", "RustMeeter"
+            VALUE "FileVersion", APP_VERSION_STR
+            VALUE "InternalName", "RustMeeter"
+            VALUE "OriginalFilename", "RustMeeter.exe"
+            VALUE "ProductName", "RustMeeter"
+            VALUE "ProductVersion", APP_VERSION_STR
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x040c, 1200
+    END
+END

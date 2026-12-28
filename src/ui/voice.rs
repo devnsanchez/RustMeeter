@@ -1,0 +1,352 @@
+use super::*;
+use crate::dsp::VOICE_NAMES;
+use std::f32::consts::PI;
+
+const DESCRIPTIONS: [&str; 6] = [
+    "Voix plus grave",
+    "Voix plus aiguë",
+    "Son métallique",
+    "Radio saturée",
+    "Voix ondulante",
+    "Répétitions",
+];
+
+impl Console {
+    pub(super) fn voice(&mut self, ui: &mut Ui, r: Rect) {
+        let palette = settings::colors(ui);
+        let p = &mut self.mix;
+        let y = r.top();
+        let x = r.right();
+        let enabled = p.voice.enabled;
+        if button(
+            ui,
+            "voice-stop",
+            box_at(x - 364., y + 15., 104., 38.),
+            "Stop",
+            palette.secondary,
+            !enabled,
+        ) {
+            p.voice.enabled = false;
+        }
+        if button(
+            ui,
+            "voice-play",
+            box_at(x - 252., y + 15., 104., 38.),
+            "Play",
+            palette.primary,
+            enabled,
+        ) {
+            p.voice.enabled = true;
+        }
+        if button(
+            ui,
+            "voice-clear",
+            box_at(x - 130., y + 15., 130., 38.),
+            "Tout à zéro",
+            TEXT,
+            false,
+        ) {
+            p.voice = Default::default();
+        }
+        left(ui, r.left(), y + 23., "Effets de voix", 23., TEXT);
+        let (state, color) = if !p.voice.enabled {
+            ("Voix naturelle", palette.secondary)
+        } else if p.voice.amounts == [0; 6] {
+            ("Play actif · Tourne un potard", palette.primary)
+        } else {
+            ("Effets activés", palette.primary)
+        };
+        ui.painter()
+            .circle_filled(pos2(r.left() + 170., y + 24.), 4., color);
+        left(ui, r.left() + 184., y + 24., state, 15., color);
+        left(
+            ui,
+            r.left(),
+            y + 53.,
+            "Play active les effets. Stop te rend ta voix naturelle et garde tes réglages.",
+            14.,
+            palette.soft,
+        );
+
+        let step = (r.width() + 10.) / 6.;
+        let height = (r.height() - 218.).min(step * 2.1).min(440.);
+        for i in 0..6 {
+            let strip = box_at(r.left() + i as f32 * step, y + 79., step - 10., height);
+            effect(ui, strip, p, i);
+        }
+        let hint = y + 79. + height + 24.;
+        left(
+            ui,
+            r.left(),
+            hint,
+            "Glisse un potard vers le haut ou le bas. Double-clique pour le remettre à zéro.",
+            14.,
+            palette.soft,
+        );
+        right(
+            ui,
+            r.right(),
+            hint,
+            "Ogre et Hélium ne se cumulent pas.",
+            14.,
+            palette.soft,
+        );
+        routing(
+            ui,
+            box_at(r.left(), hint + 26., r.width(), 84.),
+            p,
+            self.engine.is_some(),
+            self.physical_only,
+        );
+    }
+}
+
+fn effect(ui: &mut Ui, r: Rect, p: &mut Profile, i: usize) {
+    let palette = settings::colors(ui);
+    fill(ui, r, 10, palette.panel);
+    let accent = if p.voice.enabled {
+        palette.primary
+    } else {
+        palette.secondary
+    };
+    let cx = r.center().x;
+    let top = r.top();
+    let center_at = |y, w, h| Rect::from_center_size(pos2(cx, y), vec2(w, h));
+    let badge = center_at(top + r.height() * 0.09, 86., 22.);
+    fill(ui, badge, 5, accent.gamma_multiply(0.13));
+    center(ui, badge, &format!("POTARD {}", i + 3), 12., accent);
+    center(
+        ui,
+        center_at(top + r.height() * 0.21, r.width(), 23.),
+        VOICE_NAMES[i],
+        20.,
+        TEXT,
+    );
+    center(
+        ui,
+        center_at(top + r.height() * 0.21 + 24., r.width(), 18.),
+        DESCRIPTIONS[i],
+        14.,
+        palette.soft,
+    );
+
+    let radius = (r.width() * 0.38).min(r.height() * 0.18);
+    let dial = center_at(
+        top + r.height() * 0.605,
+        2. * radius + 24.,
+        2. * radius + 24.,
+    );
+    let id = ui.id().with(("voice-dial", i));
+    let response = ui
+        .interact(dial, id, Sense::click_and_drag())
+        .on_hover_cursor(CursorIcon::ResizeVertical)
+        .on_hover_text("Glisse verticalement pour régler l’effet. Maintiens Maj pour affiner.");
+    let mut value = p.voice.amounts[i];
+    if response.double_clicked() {
+        value = 0;
+    } else if response.dragged() {
+        let speed = if ui.input(|input| input.modifiers.shift) {
+            0.2
+        } else {
+            1.
+        };
+        let delta = response.drag_delta().y * speed;
+        // Keep fractional movements at high DPI and during fine adjustments.
+        value = ui.data_mut(|data| {
+            let accumulated = data.get_temp_mut_or_insert_with(id, || f32::from(value));
+            if response.drag_started() {
+                *accumulated = f32::from(value);
+            }
+            *accumulated = (*accumulated - delta).clamp(0., 127.);
+            accumulated.round() as u8
+        });
+    }
+
+    let row = center_at(r.bottom() - r.height() * 0.11, 126., 28.);
+    if button(
+        ui,
+        ("voice-down", i),
+        row.with_max_x(row.left() + 28.),
+        "−",
+        TEXT,
+        false,
+    ) {
+        value = value.saturating_sub(1);
+    }
+    if button(
+        ui,
+        ("voice-up", i),
+        row.with_min_x(row.right() - 28.),
+        "+",
+        TEXT,
+        false,
+    ) {
+        value = value.saturating_add(1).min(127);
+    }
+    if value != p.voice.amounts[i] {
+        p.voice.set(i, value);
+    }
+    let amount = f32::from(value) / 127.;
+    knob(
+        ui,
+        dial.center(),
+        radius,
+        amount,
+        accent,
+        response.hovered() || response.dragged(),
+    );
+    let label = match value {
+        0 => "0 %".to_string(),
+        127 => "100 %".to_string(),
+        _ => format!("{:.1} %", amount * 100.).replace('.', ","),
+    };
+    center(
+        ui,
+        row,
+        &label,
+        17.,
+        if value > 0 { accent } else { palette.soft },
+    );
+}
+
+fn knob(ui: &Ui, c: Pos2, r: f32, amount: f32, accent: Color32, hovered: bool) {
+    let palette = settings::colors(ui);
+    let painter = ui.painter();
+    let direction = |t: f32| Vec2::angled(PI * (0.75 + 1.5 * t));
+    let arc = |end: f32, color| {
+        let points = (0..=64)
+            .map(|k| c + direction(end * k as f32 / 64.) * r)
+            .collect();
+        painter.add(Shape::line(points, Stroke::new(4_f32, color)));
+    };
+    arc(1., palette.line);
+    if amount > 0. {
+        arc(amount, accent);
+    }
+    for k in 0..=20 {
+        let t = k as f32 / 20.;
+        let major = k % 5 == 0;
+        let d = direction(t);
+        let col = if t <= amount {
+            accent
+        } else if major {
+            palette.soft
+        } else {
+            palette.line
+        };
+        painter.line_segment(
+            [c + d * (r + 6.), c + d * (r + if major { 12. } else { 9. })],
+            Stroke::new(1.5_f32, col),
+        );
+    }
+    painter.circle_filled(c + vec2(0., 3.), r - 7., palette.bg);
+    painter.circle(
+        c,
+        r - 8.,
+        if hovered {
+            palette.line
+        } else {
+            palette.button
+        },
+        Stroke::new(1.5_f32, if hovered { accent } else { palette.line }),
+    );
+    let d = direction(amount);
+    painter.line_segment(
+        [c + d * (r * 0.45), c + d * (r - 12.)],
+        Stroke::new(3_f32, accent),
+    );
+}
+
+fn routing(ui: &Ui, r: Rect, p: &Profile, running: bool, physical_only: bool) {
+    let palette = settings::colors(ui);
+    let mic = p.channels[0];
+    let microphone = if p.inputs[0].is_none() {
+        ("Aucun micro sélectionné", AMBER)
+    } else if mic.mute {
+        ("Micro coupé", RED)
+    } else if mic.gain <= -60. || (!mic.solo && p.channels.iter().any(|c| c.solo)) {
+        ("Micro inaudible", AMBER)
+    } else if !running {
+        ("Mix en veille", palette.soft)
+    } else {
+        ("Micro ouvert", palette.primary)
+    };
+    let b1 = if !mic.routes[5] {
+        ("Envoi vers B1 désactivé", AMBER)
+    } else if p.buses[5].mute || p.buses[5].gain <= -60. {
+        ("Sortie B1 coupée", AMBER)
+    } else if (running && physical_only)
+        || p.outputs[5].as_deref().and_then(endpoints::identify) != Some(endpoints::SEND)
+    {
+        ("Micro B1 indisponible", AMBER)
+    } else {
+        ("Envoi vers B1 activé", palette.secondary)
+    };
+    let monitor = if mic.routes[1] {
+        ("Retour casque A2 activé", palette.primary)
+    } else {
+        ("Retour casque A2 désactivé", palette.soft)
+    };
+    fill(ui, r, 10, palette.panel);
+    for (i, ((label, color), hint)) in [
+        (microphone, "M du premier curseur  ·  CC48"),
+        (b1, "Dorion  ·  Entrée RustMeeter Micro B1"),
+        (monitor, "R du premier curseur  ·  CC64"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let x = r.left() + i as f32 * r.width() / 3.;
+        if i > 0 {
+            ui.painter().vline(
+                x,
+                r.top() + 16. ..=r.bottom() - 16.,
+                Stroke::new(1_f32, palette.line),
+            );
+        }
+        ui.painter()
+            .circle_filled(pos2(x + 24., r.top() + 29.), 4., color);
+        left(ui, x + 38., r.top() + 29., label, 16., color);
+        left(ui, x + 38., r.top() + 55., hint, 14., palette.soft);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dial_drag_adjusts_the_level_across_pointer_frames_without_enabling_voice() {
+        let ctx = Context::default();
+        let mut p = Profile::default();
+        let mut render = |events| {
+            let rect = box_at(0., 0., 210., 420.);
+            let raw = RawInput {
+                screen_rect: Some(rect),
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run(raw, |ctx| {
+                CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+                    effect(ui, rect, &mut p, 0);
+                });
+            });
+            p.voice
+        };
+        let press = |pos, pressed| Event::PointerButton {
+            pos,
+            pressed,
+            button: PointerButton::Primary,
+            modifiers: Modifiers::NONE,
+        };
+        render(vec![]);
+        let from = pos2(105., 250.);
+        let to = pos2(105., 180.);
+        render(vec![Event::PointerMoved(from), press(from, true)]);
+        render(vec![Event::PointerMoved(pos2(105., 225.))]);
+        render(vec![Event::PointerMoved(to)]);
+        let result = render(vec![press(to, false)]);
+        assert_eq!(result.amounts, [70, 0, 0, 0, 0, 0]);
+        assert!(!result.enabled);
+    }
+}

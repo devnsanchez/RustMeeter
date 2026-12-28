@@ -1,0 +1,70 @@
+name: Paquet Windows
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+permissions:
+  contents: write
+concurrency:
+  group: windows-release
+  cancel-in-progress: false
+
+jobs:
+  package:
+    if: github.repository == 'devnsanchez/RustMeeter' && github.ref == 'refs/heads/main'
+    runs-on: windows-2025
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Préparer Rust stable MSVC
+        run: |
+          rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal --no-self-update
+          if ($LASTEXITCODE) { throw 'Rust indisponible' }
+          'RUSTUP_TOOLCHAIN=stable-x86_64-pc-windows-msvc' >> $env:GITHUB_ENV
+      - name: Préparer une version stable inédite
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          if ($v -notmatch '^\d+\.\d+\.\d+$') { throw 'Numéro de version invalide' }
+          $tag = gh release view --json tagName --jq .tagName
+          if ($LASTEXITCODE) { throw 'Version précédente indéterminée' }
+          if ([version]$v -gt [version]$tag.TrimStart('v')) { "VERSION=$v" >> $env:GITHUB_ENV }
+      - name: Vérifier NSIS avant compilation
+        if: env.VERSION != ''
+        run: ./tools/installer.ps1 -PrepareNsis
+      - name: Contrôler et préparer l’installateur NSIS
+        if: env.VERSION != ''
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo fmt --all -- --check
+          if ($LASTEXITCODE) { throw 'Formatage incorrect' }
+          cargo test --release --locked --workspace
+          if ($LASTEXITCODE) { throw 'Échec des tests' }
+          cargo clippy --release --locked --workspace --all-targets -- -D warnings
+          if ($LASTEXITCODE) { throw 'Échec de Clippy' }
+          ./tools/package.ps1
+          ./tools/installer.ps1
+      - name: Publier la mise à jour
+        if: env.VERSION != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $head = gh api "repos/$env:GITHUB_REPOSITORY/commits/main" --jq .sha
+          if ($LASTEXITCODE) { throw 'Vérification de la branche impossible' }
+          if ($head -ne $env:GITHUB_SHA) { Write-Host 'Révision remplacée sur main.'; exit 0 }
+          $dir = "outputs/releases/v$env:VERSION"
+          $name = "RustMeeter-$env:VERSION-windows-x64"
+          $setup = "$dir/$name-setup.exe"
+          $hash = (Get-FileHash -LiteralPath $setup).Hash.ToLowerInvariant()
+          "$hash  $name-setup.exe" | Set-Content -LiteralPath "$dir/SHA256SUMS.txt" -Encoding ascii
+          gh release create "v$env:VERSION" $setup "$dir/SHA256SUMS.txt" --target $env:GITHUB_SHA --latest --title "RustMeeter $env:VERSION · Windows x64" --notes "Installez la mise à jour depuis la console RustMeeter, ou téléchargez le programme d’installation Windows x64."
+          if ($LASTEXITCODE) { throw 'Publication interrompue' }
