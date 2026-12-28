@@ -319,8 +319,8 @@ impl Settings {
         toggle(
             ui,
             auto,
-            "Vérifier au lancement",
-            "Avertir si une nouvelle version est disponible, même en arrière-plan.",
+            "Vérifier automatiquement",
+            "Au lancement puis toutes les six heures, même en arrière-plan.",
             &mut self.prefs.auto_update_check,
         );
         if updates.installed {

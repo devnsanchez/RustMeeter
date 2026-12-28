@@ -128,7 +128,7 @@ fn style_title_bar(cc: &impl raw_window_handle::HasWindowHandle, palette: settin
         return;
     };
     for (attribute, color) in [
-        (DWMWA_CAPTION_COLOR, palette.panel),
+        (DWMWA_CAPTION_COLOR, palette.bg),
         (DWMWA_TEXT_COLOR, TEXT),
         (DWMWA_BORDER_COLOR, palette.line),
     ] {

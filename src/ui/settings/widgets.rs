@@ -46,7 +46,7 @@ pub(super) fn toggle(ui: &mut Ui, r: Rect, title: &str, description: &str, value
     response.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, true, *value, title));
     row(ui, r, title, description);
     let track = box_at(r.right() - 63., r.center().y - 12., 42., 24.);
-    fill(ui, track, 12, if *value { c.primary } else { c.line });
+    fill(ui, track, 12, if *value { ACTION } else { c.line });
     if response.hovered() {
         ui.painter().rect_stroke(
             track.expand(2.),
@@ -57,7 +57,7 @@ pub(super) fn toggle(ui: &mut Ui, r: Rect, title: &str, description: &str, value
     }
     let at = track.center() + vec2(if *value { 9. } else { -9. }, 0.);
     ui.painter()
-        .circle_filled(at, 8.5, if *value { c.dark } else { TEXT });
+        .circle_filled(at, 8.5, if *value { ON_ACTION } else { TEXT });
 }
 
 pub(super) fn choice<T: Copy + PartialEq>(
@@ -82,9 +82,15 @@ pub(super) fn choice<T: Copy + PartialEq>(
         }
         let selected = candidate == *value;
         if selected || response.hovered() {
-            fill(ui, rect, 6, if selected { c.primary } else { c.button });
+            fill(ui, rect, 6, if selected { ACTION } else { c.button });
         }
-        center(ui, rect, label, 14., if selected { c.dark } else { TEXT });
+        center(
+            ui,
+            rect,
+            label,
+            14.,
+            if selected { ON_ACTION } else { TEXT },
+        );
     }
 }
 

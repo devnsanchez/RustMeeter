@@ -44,14 +44,20 @@ pub(in crate::ui) fn install(ctx: &Context, prefs: Preferences) {
         style.visuals = Visuals::dark();
         style.visuals.window_fill = c.panel;
         style.visuals.panel_fill = c.bg;
-        style.visuals.widgets.active.bg_fill = c.primary;
+        style.visuals.window_stroke = Stroke::new(1_f32, c.line);
+        style.visuals.extreme_bg_color = c.bg;
+        style.visuals.widgets.active.bg_fill = selection_color(c.panel);
+        style.visuals.widgets.active.weak_bg_fill = selection_color(c.panel);
+        style.visuals.widgets.active.fg_stroke = Stroke::new(1.5_f32, ACTION);
+        style.visuals.widgets.inactive.bg_fill = c.button;
+        style.visuals.widgets.hovered.bg_fill = c.line;
         style.visuals.widgets.inactive.weak_bg_fill = c.button;
         style.visuals.widgets.hovered.weak_bg_fill = c.line;
         style.visuals.override_text_color = Some(TEXT);
         style.visuals.hyperlink_color = ACTION;
         style.visuals.text_cursor.stroke.color = FOCUS;
-        style.visuals.selection.bg_fill = c.primary.gamma_multiply(0.35);
-        style.visuals.selection.stroke = Stroke::new(1_f32, c.primary);
+        style.visuals.selection.bg_fill = selection_color(c.panel);
+        style.visuals.selection.stroke = Stroke::new(1_f32, ACTION);
         style.visuals.window_corner_radius = CornerRadius::same(10);
         style.visuals.widgets.hovered.bg_stroke = Stroke::new(1_f32, BORDER);
         style.spacing.item_spacing = vec2(8., 8.);
@@ -127,11 +133,13 @@ impl Preferences {
     pub(in crate::ui) fn colors(self) -> Colors {
         let (primary, secondary) = self.accent.pair();
         let [bg, panel, idle, button, dark, line, soft] = match self.theme {
-            Theme::Studio => [20, 29, 26, 42, 14, 55, 181],
-            Theme::Midnight => [12, 24, 19, 34, 6, 48, 183],
-            Theme::Graphite => [25, 40, 33, 58, 17, 77, 185],
-        }
-        .map(Color32::from_gray);
+            Theme::Studio => [
+                0x111419, 0x191d23, 0x15191e, 0x242a32, 0x0d1014, 0x303740, 0xaab5c2,
+            ]
+            .map(rgb),
+            Theme::Midnight => [12, 24, 19, 34, 6, 48, 183].map(Color32::from_gray),
+            Theme::Graphite => [25, 40, 33, 58, 17, 77, 185].map(Color32::from_gray),
+        };
         Colors {
             bg,
             panel,
@@ -192,14 +200,14 @@ impl Preferences {
             );
             let mark = pos2(frame.right() - 26., frame.bottom() - 26.);
             if active {
-                ui.painter().circle_filled(mark, 10., c.primary);
-                check(ui, mark, c.dark);
+                ui.painter().circle_filled(mark, 10., ACTION);
+                check(ui, mark, ON_ACTION);
             } else {
                 ui.painter()
                     .circle_stroke(mark, 9., Stroke::new(1.5_f32, c.soft));
             }
             let stroke = if active {
-                Stroke::new(2_f32, c.primary)
+                Stroke::new(2_f32, ACTION)
             } else {
                 Stroke::new(1_f32, if response.hovered() { c.soft } else { c.line })
             };

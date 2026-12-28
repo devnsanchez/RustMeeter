@@ -14,8 +14,7 @@ pub(super) fn modal(ctx: &Context, key: &str, body: impl FnOnce(&mut Ui)) -> boo
         .should_close()
 }
 pub(super) fn action(ui: &mut Ui, name: &str) -> bool {
-    let palette = settings::colors(ui);
-    ui.add(Button::new(RichText::new(name).color(palette.bg).strong()).fill(palette.primary))
+    ui.add(Button::new(RichText::new(name).color(ON_ACTION).strong()).fill(ACTION))
         .clicked()
 }
 

@@ -84,7 +84,7 @@ impl Console {
             if let Some(offer) = &updates.offer {
                 let size = mebibytes(offer.size);
                 ui.colored_label(
-                    palette.primary,
+                    ACTION,
                     RichText::new(format!("RustMeeter {} est disponible", offer.version))
                         .size(18.)
                         .strong(),
@@ -144,7 +144,7 @@ impl Console {
                 && updates.report.is_none()
                 && updates.latest.is_some()
             {
-                ui.colored_label(palette.primary, "RustMeeter est à jour.");
+                ui.colored_label(ACTION, "RustMeeter est à jour.");
             }
             ui.add_space(14.);
             ui.horizontal(|ui| {

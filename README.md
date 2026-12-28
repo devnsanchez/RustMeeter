@@ -13,7 +13,7 @@ La version de RustMeeter apparaît au bas de chaque page, à gauche du bouton **
 ## Installation
 
 1. **Choisissez le mode de fonctionnement** dans le tableau ci-dessous. Pour séparer les applications ou utiliser le micro virtuel, installez [Synchronous Audio Router 0.14.0 pour Windows x64](https://github.com/eiz/SynchronousAudioRouter/releases/tag/v0.14.0) avec le fichier `SynchronousAudioRouter-0.14.0.433-x64.msi` de l’éditeur.
-2. **Version installable**. Quittez la console avec **Quitter RustMeeter** dans la zone de notification, puis ouvrez `RustMeeter-0.2.17-windows-x64-setup.exe`. Une nouvelle installation utilise `%LOCALAPPDATA%\Programs\RustMeeter`. Une mise à jour conserve le dossier historique `Programs\Ondes` pour retrouver le profil Patou, les réglages, la session et le démarrage Windows. Ouvrez **RustMeeter** depuis le menu Démarrer. Le pilote SAR est facultatif et s’installe séparément. RustApps fournit RustPilot pour les mises à jour groupées.
+2. **Version installable**. Quittez la console avec **Quitter RustMeeter** dans la zone de notification, puis ouvrez `RustMeeter-0.2.18-windows-x64-setup.exe`. Une nouvelle installation utilise `%LOCALAPPDATA%\Programs\RustMeeter`. Une mise à jour conserve le dossier historique `Programs\Ondes` pour retrouver le profil Patou, les réglages, la session et le démarrage Windows. Ouvrez **RustMeeter** depuis le menu Démarrer. Le pilote SAR est facultatif et s’installe séparément. RustApps fournit RustPilot pour les mises à jour groupées.
 3. Baissez le volume d’écoute et libérez les périphériques que d’autres logiciels utilisent en exclusivité. Sans session enregistrée, le mix reste **En veille**. Dès qu’une session valide existe, RustMeeter démarre le mix à chaque lancement, y compris depuis le menu Démarrer. La première entrée est coupée et les effets vocaux sont désactivés à la reprise.
 
 | Mode | Matériel et logiciel | Possibilités |
@@ -108,13 +108,13 @@ Ouvrez **Paramètres** dans la barre du haut. RustMeeter enregistre automatiquem
 
 | Rubrique | Personnalisation |
 |---|---|
-| **Apparence** | Comparez les thèmes Studio, Minuit et Graphite. Choisissez un duo de couleurs pour les pistes et renforcez le contraste des textes et des séparations. |
+| **Apparence** | Le thème Studio associe les surfaces graphite et les commandes bleu clair de la suite. Minuit et Graphite restent disponibles. Choisissez un duo de couleurs pour les pistes et renforcez le contraste des textes et des séparations. |
 | **Console** | Ouvrez la grille, affichez les applications sur les pistes, les conseils ou les graduations. Avec **Glissement relatif**, un simple clic laisse le volume intact. Faites glisser le fader depuis sa position actuelle. Le double-clic le remet à 0 dB. |
 | **Niveaux** | Choisissez le style des vumètres, leur vitesse de retour au silence et la précision d’affichage des gains. **Simuler un pic** anime le vumètre sans produire de son. |
 | **Notifications** | Cliquez sur une des six positions sur l’écran miniature. Réglez la durée, le fondu et les icônes, puis utilisez **Tester l’affichage**. Le bouton **Régler dans MIDI** ouvre les options d’activation propres au profil. |
 | **Fenêtre** | Choisissez l’onglet initial et l’ouverture en fenêtre agrandie pour le prochain lancement. Activez le maintien au premier plan ou la confirmation avant de quitter. |
 | **Démarrage** | Réglez le lancement avec Windows, l’ouverture dans la zone de notification, la reprise automatique du mix, la connexion MIDI et le comportement de la croix. **Quitter RustMeeter** arrête complètement l’application. |
-| **Mises à jour** | Activez ou désactivez **Vérifier au lancement** et utilisez **Vérifier maintenant** pour consulter la dernière version stable sur GitHub. |
+| **Mises à jour** | Activez ou désactivez **Vérifier automatiquement** et utilisez **Mettre à jour** pour consulter la dernière version stable sur GitHub. |
 
 **Annuler la modification** revient au dernier réglage enregistré dans `Preferences.json`. **Réinitialiser…** rétablit les préférences d’origine après confirmation. Ces deux actions préservent le démarrage avec Windows, le mix, les commandes MIDI et la disposition de la grille.
 
@@ -124,7 +124,7 @@ En cas d’erreur d’écriture, vérifiez que le dossier autorise les modificat
 
 ## Mises à jour
 
-Depuis la 0.2.13, RustMeeter vérifie par défaut la dernière version stable sur [GitHub](https://github.com/devnsanchez/RustMeeter/releases/latest) en arrière-plan à chaque lancement. Si le réseau est indisponible au démarrage, il réessaie une fois après 30 secondes. Si vous utilisez la 0.2.12 ou une version antérieure, installez d’abord la 0.2.13 ou une version plus récente avec le programme d’installation Windows.
+Depuis la 0.2.13, RustMeeter vérifie par défaut la dernière version stable sur [GitHub](https://github.com/devnsanchez/RustMeeter/releases/latest) en arrière-plan à chaque lancement. Depuis la 0.2.18, la vérification se répète toutes les six heures pendant la session. Une offre reportée ne déclenche pas de nouvelle alerte pour la même version durant cette session. Si le réseau est indisponible au démarrage, il réessaie une fois après 30 secondes. Si vous utilisez la 0.2.12 ou une version antérieure, installez d’abord la 0.2.13 ou une version plus récente avec le programme d’installation Windows.
 
 Lorsqu’une nouvelle version est disponible, la console affiche les nouveautés. Si la fenêtre est masquée, une notification Windows vous invite à ouvrir la console. Vous pouvez choisir **Plus tard** puis retrouver l’offre en cliquant sur le numéro de version en bas de la fenêtre ou dans **Paramètres → Mises à jour**.
 

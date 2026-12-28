@@ -97,7 +97,14 @@ fn save_undo_redo_and_recover_without_overwriting_an_unreadable_file() {
 }
 
 #[test]
-fn window_and_controls_stay_neutral_for_every_theme_and_contrast() {
+fn studio_uses_the_suite_palette_and_alternative_themes_keep_their_shades() {
+    let studio = Preferences::default().colors();
+    assert_eq!(studio.bg, Color32::from_rgb(17, 20, 25));
+    assert_eq!(studio.panel, Color32::from_rgb(25, 29, 35));
+    assert_eq!(studio.button, Color32::from_rgb(36, 42, 50));
+    assert_eq!(ACTION, Color32::from_rgb(146, 200, 246));
+    assert_eq!(selection_color(studio.panel), Color32::from_rgb(40, 50, 60));
+    assert_ne!(studio.primary, ACTION);
     for theme in [Theme::Studio, Theme::Midnight, Theme::Graphite] {
         for contrast in [false, true] {
             let prefs = Preferences {
@@ -108,8 +115,10 @@ fn window_and_controls_stay_neutral_for_every_theme_and_contrast() {
             let c = prefs.colors();
             let shades = [c.dark, c.bg, c.idle, c.panel, c.button, c.line, c.soft];
             assert!(shades.windows(2).all(|pair| pair[0].r() < pair[1].r()));
-            for color in shades.into_iter().chain([TEXT, FOCUS, BORDER, ACTION]) {
-                assert_eq!(color, Color32::from_gray(color.g()));
+            if theme != Theme::Studio {
+                for color in shades {
+                    assert_eq!(color, Color32::from_gray(color.g()));
+                }
             }
         }
     }
@@ -136,7 +145,10 @@ fn theme_is_preserved_when_windows_changes_appearance() {
             assert_eq!(style.visuals.panel_fill, prefs.colors().bg);
             assert_eq!(style.visuals.text_cursor.stroke.color, FOCUS);
             assert_eq!(style.visuals.hyperlink_color, ACTION);
-            assert_eq!(style.visuals.widgets.active.bg_fill, prefs.colors().primary);
+            assert_eq!(
+                style.visuals.widgets.active.bg_fill,
+                selection_color(prefs.colors().panel)
+            );
         });
     }
 }

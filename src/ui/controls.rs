@@ -4,12 +4,13 @@ use super::{
 };
 use eframe::egui::*;
 use std::hash::Hash;
-pub const TEXT: Color32 = Color32::from_gray(245);
+pub const TEXT: Color32 = Color32::from_rgb(242, 245, 248);
 pub const AMBER: Color32 = Color32::from_rgb(255, 209, 128);
 pub const RED: Color32 = Color32::from_rgb(255, 157, 159);
-pub const FOCUS: Color32 = Color32::from_gray(229);
-pub const BORDER: Color32 = Color32::from_gray(149);
-pub const ACTION: Color32 = Color32::from_gray(200);
+pub const FOCUS: Color32 = Color32::from_rgb(200, 229, 255);
+pub const BORDER: Color32 = Color32::from_rgb(135, 149, 165);
+pub const ACTION: Color32 = Color32::from_rgb(146, 200, 246);
+pub const ON_ACTION: Color32 = Color32::from_rgb(16, 27, 37);
 
 pub fn semibold(ui: &Ui, size: f32) -> FontId {
     let mut font = TextStyle::Heading.resolve(ui.style());
@@ -24,17 +25,20 @@ pub fn focus(ui: &Ui, response: &Response, rect: Rect) {
     }
 }
 
+pub fn selection_color(panel: Color32) -> Color32 {
+    let tint = |a: u8, b: u8| (a as f32 * 0.12 + b as f32 * 0.88).round() as u8;
+    Color32::from_rgb(
+        tint(ACTION.r(), panel.r()),
+        tint(ACTION.g(), panel.g()),
+        tint(ACTION.b(), panel.b()),
+    )
+}
+
 // Keep navigation independent of the user's two track and meter colors.
 pub fn navigation(ui: &Ui, response: &Response, rect: Rect, active: bool, horizontal: bool) {
     let panel = colors(ui).panel;
     if active {
-        let tint = |a: u8, b: u8| (a as f32 * 0.12 + b as f32 * 0.88).round() as u8;
-        let selection = Color32::from_rgb(
-            tint(ACTION.r(), panel.r()),
-            tint(ACTION.g(), panel.g()),
-            tint(ACTION.b(), panel.b()),
-        );
-        fill(ui, rect, 6, selection);
+        fill(ui, rect, 6, selection_color(panel));
         let mark = if horizontal {
             Rect::from_center_size(rect.center_bottom() - vec2(0., 1.), vec2(14., 2.))
         } else {

@@ -16,6 +16,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+const INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const RELEASES: &str = "https://github.com/devnsanchez/RustMeeter/releases/latest";
 
@@ -40,6 +41,8 @@ impl Drop for Job {
 pub struct Updates {
     job: Option<Job>,
     retry: Option<Instant>,
+    next_check: Option<Instant>,
+    announced: Option<String>,
     pub offer: Option<Release>,
     pub latest: Option<String>,
     pub received: Option<u64>,
@@ -90,7 +93,9 @@ impl Updates {
         if self.busy() {
             return;
         }
-        self.retry = automatic.then(|| Instant::now() + Duration::from_secs(30));
+        let now = Instant::now();
+        self.retry = automatic.then(|| now + Duration::from_secs(30));
+        self.next_check = Some(now + INTERVAL);
         self.error = None;
         self.offer = None;
         self.latest = None;
@@ -158,6 +163,8 @@ impl Updates {
         self.dialog = false;
         self.notify_until = None;
         self.report = None;
+        self.next_check
+            .get_or_insert_with(|| Instant::now() + INTERVAL);
         // A late completion must neither re-open the dialog nor exit the app.
         self.received = None;
         self.retry = None;
@@ -176,7 +183,10 @@ impl Updates {
                 self.retry = None;
                 self.latest = Some(version);
                 self.offer = offer;
-                if self.offer.is_some() {
+                if let Some(release) = &self.offer
+                    && self.announced.as_ref() != Some(&release.version)
+                {
+                    self.announced = Some(release.version.clone());
                     self.dialog = true;
                     self.notify_until = Some(Instant::now() + Duration::from_secs(20));
                 }
@@ -185,19 +195,33 @@ impl Updates {
         }
     }
 
-    pub fn poll(&mut self, ctx: &Context, automatic: bool) -> Option<Staged> {
+    fn schedule(&mut self, ctx: &Context, automatic: bool, now: Instant) -> bool {
         if !automatic {
-            self.retry = None;
-        }
-        if self.job.is_none()
-            && let Some(retry) = self.retry
-        {
-            if Instant::now() >= retry {
-                // At sign-in Windows may not have network access yet. Retry once.
-                self.check(ctx, false);
-            } else {
-                ctx.request_repaint_after(retry.saturating_duration_since(Instant::now()));
+            // Discard a pending background result when checks are turned off.
+            // A manual check or download keeps its own dialog and confirmation.
+            if !self.dialog && self.received.is_none() {
+                self.job = None;
             }
+            self.retry = None;
+            self.next_check = None;
+            return false;
+        }
+        // Never replace a dialog or an installation that the user is reviewing.
+        if self.busy() || self.dialog {
+            return false;
+        }
+        let deadline = self.retry.or(self.next_check).unwrap_or(now);
+        if deadline > now {
+            ctx.request_repaint_after(deadline - now);
+            return false;
+        }
+        true
+    }
+
+    pub fn poll(&mut self, ctx: &Context, automatic: bool) -> Option<Staged> {
+        if self.schedule(ctx, automatic, Instant::now()) {
+            // At sign-in Windows may not have network access yet. Retry only once.
+            self.check(ctx, self.retry.is_none());
         }
         while let Some(job) = &self.job {
             match job.receiver.try_recv() {
@@ -246,6 +270,51 @@ mod tests {
             }),
         )));
         updates
+    }
+
+    #[test]
+    fn periodic_checks_respect_the_preference_busy_state_and_retry() {
+        let ctx = Context::default();
+        let now = Instant::now();
+        let mut updates = Updates {
+            next_check: Some(now + INTERVAL),
+            ..Updates::default()
+        };
+        assert!(!updates.schedule(&ctx, true, now + Duration::from_secs(21_599)));
+        assert!(updates.schedule(&ctx, true, now + Duration::from_secs(21_600)));
+        updates.retry = Some(now + Duration::from_secs(30));
+        assert!(updates.schedule(&ctx, true, now + Duration::from_secs(30)));
+        updates.dialog = true;
+        assert!(!updates.schedule(&ctx, true, now + INTERVAL));
+        updates.dismiss();
+        assert!(!updates.schedule(&ctx, false, now + INTERVAL));
+        assert!(updates.next_check.is_none());
+        assert!(updates.schedule(&ctx, true, now));
+        let (_tx, receiver) = mpsc::channel();
+        updates.job = Some(Job {
+            receiver,
+            cancelled: Arc::new(AtomicBool::new(false)),
+        });
+        assert!(!updates.schedule(&ctx, true, now));
+        updates.dialog = true;
+        assert!(!updates.schedule(&ctx, false, now));
+        assert!(updates.busy());
+        updates.dialog = false;
+        assert!(!updates.schedule(&ctx, false, now));
+        assert!(!updates.busy());
+    }
+
+    #[test]
+    fn later_keeps_the_offer_without_repeating_the_same_notification() {
+        let mut updates = available();
+        updates.dismiss();
+        let mut release = updates.offer.take().unwrap();
+        updates.checked(Ok((release.version.clone(), Some(release.clone()))));
+        assert!(!updates.dialog && updates.notify_until.is_none());
+        assert_eq!(updates.status(), "available");
+        release.version = "1.0.1".into();
+        updates.checked(Ok((release.version.clone(), Some(release))));
+        assert!(updates.dialog && updates.notify_until.is_some());
     }
 
     #[test]
