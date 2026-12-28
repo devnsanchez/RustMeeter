@@ -97,7 +97,7 @@ const AURA: &[u8] = br"\\?\USB#VID_0B05&PID_1C9B#";
 const DISPLAY: &[u8] = br"\\?\DISPLAY#AUSAA08#";
 const LINK: usize = offset_of!(CM_NOTIFY_EVENT_DATA, u.DeviceInterface.SymbolicLink);
 
-fn has_prefix(link: &[u16], prefix: &[u8]) -> bool {
+pub(super) fn has_prefix(link: &[u16], prefix: &[u8]) -> bool {
     link.len() >= prefix.len()
         && link
             .iter()

@@ -1,6 +1,6 @@
 //! Own both WinMM handles on the MIDI thread. Neither enumeration nor a USB
 //! reset waits for an egui repaint or holds the controls lock during I/O.
-use super::{Decoder, Event, State, port, watch::Watch};
+use super::{Decoder, Event, State, korg, port, watch::Watch};
 use midir::{
     MidiInput, MidiInputConnection, MidiInputPort, MidiOutput, MidiOutputConnection, MidiOutputPort,
 };
@@ -43,6 +43,7 @@ impl Hardware for WinMidi {
         port(
             &MidiInput::new("RustMeeter").map_err(|e| e.to_string())?,
             &self.input,
+            || korg::missing_input(&self.input),
         )
     }
 
@@ -50,6 +51,7 @@ impl Hardware for WinMidi {
         port(
             &MidiOutput::new("RustMeeter").map_err(|e| e.to_string())?,
             &self.output,
+            || format!("Sortie {} introuvable.", self.output),
         )
     }
 

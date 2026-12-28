@@ -80,6 +80,7 @@ pub fn check(path: &Path, out: &Path) -> Result<(), String> {
         .map(|(name, count)| serde_json::json!({"name": name, "matches": count, "detected": count == 1}))
         .collect::<Vec<_>>();
     let result = serde_json::json!({
+        "midi_input_warning": midi::input_warning(&ports.0, &profile.midi_in),
         "ports": ports, "inputs": names.inputs, "outputs": names.outputs,
         "resolved_in": profile.inputs, "resolved_out": profile.outputs,
         "ondes_endpoints": endpoints, "all_endpoints_detected": names.inventory.complete(),

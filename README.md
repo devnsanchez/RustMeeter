@@ -13,7 +13,7 @@ La version de RustMeeter apparaît au bas de chaque page, à gauche du bouton **
 ## Installation
 
 1. **Choisissez le mode de fonctionnement** dans le tableau ci-dessous. Pour séparer les applications ou utiliser le micro virtuel, installez [Synchronous Audio Router 0.14.0 pour Windows x64](https://github.com/eiz/SynchronousAudioRouter/releases/tag/v0.14.0) avec le fichier `SynchronousAudioRouter-0.14.0.433-x64.msi` de l’éditeur.
-2. **Version installable**. Quittez la console avec **Quitter RustMeeter** dans la zone de notification, puis ouvrez `RustMeeter-0.2.18-windows-x64-setup.exe`. Une nouvelle installation utilise `%LOCALAPPDATA%\Programs\RustMeeter`. Une mise à jour conserve le dossier historique `Programs\Ondes` pour retrouver le profil Patou, les réglages, la session et le démarrage Windows. Ouvrez **RustMeeter** depuis le menu Démarrer. Le pilote SAR est facultatif et s’installe séparément. RustApps fournit RustPilot pour les mises à jour groupées.
+2. **Version installable**. Quittez la console avec **Quitter RustMeeter** dans la zone de notification, puis ouvrez `RustMeeter-0.2.19-windows-x64-setup.exe`. Une nouvelle installation utilise `%LOCALAPPDATA%\Programs\RustMeeter`. Une mise à jour conserve le dossier historique `Programs\Ondes` pour retrouver le profil Patou, les réglages, la session et le démarrage Windows. Ouvrez **RustMeeter** depuis le menu Démarrer. Le pilote SAR est facultatif et s’installe séparément. RustApps fournit RustPilot pour les mises à jour groupées.
 3. Baissez le volume d’écoute et libérez les périphériques que d’autres logiciels utilisent en exclusivité. Sans session enregistrée, le mix reste **En veille**. Dès qu’une session valide existe, RustMeeter démarre le mix à chaque lancement, y compris depuis le menu Démarrer. La première entrée est coupée et les effets vocaux sont désactivés à la reprise.
 
 | Mode | Matériel et logiciel | Possibilités |
@@ -205,6 +205,7 @@ Le bouton **Arrêter le mix** conserve les périphériques virtuels et rend le m
 | Une application reste sur l’ancienne sortie | Choisissez le périphérique par défaut dans ses propres réglages. Relancez la lecture ou l’application et vérifiez **Sortie utilisée**. |
 | Micro B1 silencieux | Vérifiez le vrai micro, les autorisations Windows, la coupure sur Micro et B1 et l’envoi vers B1. Gardez **RustMeeter Send B1** sur le bus B1 et **RustMeeter Micro B1** dans le logiciel destinataire. Le pilote utilise 48 kHz stéréo. |
 | Un bouton demande deux appuis | Si le Korg utilise le mode *Toggle*, déconnectez le MIDI, cochez **Boutons à verrouillage matériel** et reconnectez. Laissez cette case vide en mode *Momentary*. |
+| Korg USB en erreur Windows (code 10) | Windows détecte le nanoKONTROL2 mais ne parvient pas à le démarrer. Si le message persiste, rebranchez uniquement le Korg, de préférence sur le PC si vous utilisez un concentrateur. Laissez le mix actif. RustMeeter rétablit les commandes et les voyants dès le retour des ports MIDI. |
 | `VCRUNTIME140.dll` manque | Installez le [redistribuable Microsoft Visual C++ x64](https://aka.ms/vs/17/release/vc_redist.x64.exe) puis relancez RustMeeter. |
 
 Les fonctions ASIO, VBAN, MacroButtons et les microphones virtuels B2 et B3 ne sont pas inclus dans cette version.

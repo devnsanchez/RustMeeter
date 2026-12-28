@@ -8,6 +8,8 @@ use std::sync::{
     mpsc::{SyncSender, sync_channel},
 };
 
+#[path = "midi/korg.rs"]
+mod korg;
 #[path = "midi/recovery.rs"]
 mod recovery;
 #[path = "midi/watch.rs"]
@@ -346,18 +348,27 @@ pub fn matches_port(actual: &str, name: &str) -> bool {
                 .is_some_and(|(model, n)| numbered(n, model)))
 }
 
-fn port<T: MidiIO>(api: &T, name: &str) -> Result<T::Port, String> {
+fn port<T: MidiIO>(
+    api: &T,
+    name: &str,
+    missing: impl FnOnce() -> String,
+) -> Result<T::Port, String> {
     let mut matched = api
         .ports()
         .into_iter()
         .filter(|p| api.port_name(p).is_ok_and(|n| matches_port(&n, name)));
-    let p = matched
-        .next()
-        .ok_or_else(|| format!("{name} introuvable. Vérifie la connexion USB."))?;
+    let p = matched.next().ok_or_else(missing)?;
     if matched.next().is_some() {
         return Err(format!("Plusieurs ports portent le nom {name}."));
     }
     Ok(p)
+}
+
+pub fn input_warning(inputs: &[String], name: &str) -> Option<String> {
+    if name.trim().is_empty() || inputs.iter().any(|port| matches_port(port, name)) {
+        return None;
+    }
+    Some(korg::missing_input(name))
 }
 
 pub fn ports() -> Result<(Vec<String>, Vec<String>), String> {

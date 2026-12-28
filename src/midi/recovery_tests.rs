@@ -5,6 +5,7 @@ use std::cell::Cell;
 #[derive(Default)]
 struct Fake {
     input: Option<u8>,
+    input_problem: Option<String>,
     output: Option<u8>,
     busy: bool,
     opens: Cell<usize>,
@@ -19,7 +20,11 @@ impl Hardware for Fake {
     type Sender = (Arc<Mutex<Vec<[u8; 3]>>>, Arc<std::sync::atomic::AtomicBool>);
 
     fn input(&self) -> Result<u8, String> {
-        self.input.ok_or_else(|| "USB absent".into())
+        self.input.ok_or_else(|| {
+            self.input_problem
+                .clone()
+                .unwrap_or_else(|| "USB absent".into())
+        })
     }
     fn output(&self) -> Result<u8, String> {
         self.output.ok_or_else(|| "LED absentes".into())
@@ -146,6 +151,25 @@ fn polling_survives_absence_busy_port_and_changed_id_without_usb_notifications()
     assert_eq!(s.input.unwrap().0, 4);
     assert_eq!(s.hardware.opens.get(), 3);
     assert!(s.hardware.sends.lock().unwrap().is_empty());
+}
+
+#[test]
+fn windows_start_failure_clears_after_port_returns_without_changing_the_mix() {
+    let (now, mut s) = setup(true);
+    let profile = s.shared.lock().unwrap().profile.clone();
+    s.hardware.input = None;
+    s.hardware.input_problem = Some("Korg USB (code 10)".into());
+    s.tick(now + CHECK, 0);
+    s.tick(now + CHECK + RETRY, 0);
+    assert!(s.shared.lock().unwrap().warning.contains("code 10"));
+    assert!(s.input.is_none() && s.output.is_none());
+    s.hardware.input = Some(1);
+    s.tick(now + CHECK + RETRY * 2, 0);
+    let state = s.shared.lock().unwrap();
+    assert!(state.connected && state.warning.is_empty());
+    assert_eq!(state.profile, profile);
+    assert_eq!(state.connections, 2);
+    assert_eq!(state.led_count, 2);
 }
 
 #[test]
