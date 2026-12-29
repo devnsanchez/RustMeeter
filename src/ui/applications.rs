@@ -87,6 +87,52 @@ impl Worker {
     }
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Filter {
+    #[default]
+    All,
+    Playing,
+    Waiting,
+}
+
+// Indices refer only to the current snapshot. Search the display name and
+// executable, never the private parent folders. Reuse the result between paints.
+#[derive(Default)]
+struct Matches {
+    rows: Vec<usize>,
+    playing: usize,
+    waiting: usize,
+    total: usize,
+}
+
+impl Matches {
+    fn new(snapshot: &Snapshot, search: &str, filter: Filter) -> Self {
+        let query = search.trim().to_lowercase();
+        let mut result = Self::default();
+        for (i, app) in snapshot.apps.iter().enumerate() {
+            if !query.is_empty()
+                && !app.name.to_lowercase().contains(&query)
+                && !std::path::Path::new(&app.path)
+                    .file_name()
+                    .is_some_and(|s| s.to_string_lossy().to_lowercase().contains(&query))
+            {
+                continue;
+            }
+            result.total += 1;
+            result.playing += usize::from(app.active);
+            result.waiting += usize::from(app.waiting);
+            if match filter {
+                Filter::All => true,
+                Filter::Playing => app.active,
+                Filter::Waiting => app.waiting,
+            } {
+                result.rows.push(i);
+            }
+        }
+        result
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Applications {
     // Opaque per-run routing keys keep private executable paths out of replies.
@@ -98,6 +144,8 @@ pub(super) struct Applications {
     notice: Option<Result<String, String>>,
     focus: Option<&'static str>,
     search: String,
+    filter: Filter,
+    matches: Option<Matches>,
     reset_scroll: bool,
 }
 
@@ -167,6 +215,8 @@ impl Applications {
     pub(super) fn open(&mut self, focus: Option<&'static str>) {
         self.focus = focus;
         self.search.clear();
+        self.filter = Filter::All;
+        self.matches = None;
         self.reset_scroll = true;
         self.refresh();
     }
@@ -227,6 +277,7 @@ impl Applications {
                         Some(ctx.load_texture("icône", image, TextureOptions::LINEAR))
                     });
                 }
+                self.matches = None;
                 self.snapshot = Some(snapshot);
             }
             Err(e) => self.notice = Some(Err(e)),
@@ -238,53 +289,88 @@ impl Applications {
         let palette = settings::colors(ui);
         let top = r.top();
         left(ui, r.left(), top + 23., "Applications", 23., TEXT);
-        if let Some(snapshot) = &self.snapshot {
-            let count = snapshot.apps.len();
-            let active = snapshot.apps.iter().filter(|app| app.active).count();
-            left(
-                ui,
-                r.left() + 145.,
-                top + 24.,
-                &format!("{count} en cours  ·  {active} en lecture"),
-                14.,
-                palette.primary,
-            );
-        }
         left(
             ui,
             r.left(),
             top + 54.,
-            "Clique sur une case pour choisir la sortie, même avant le premier son.",
+            "Choisis la sortie de chaque application, même avant le premier son.",
             14.,
             palette.soft,
         );
-        let find = box_at(r.right() - 268., top + 12., 268., 36.);
+        let find = box_at(r.right() - 274., top + 6., 274., 36.);
         let changed = ui
             .put(
                 find,
                 TextEdit::singleline(&mut self.search)
                     .hint_text("Rechercher une application…")
                     .margin(vec2(12., 8.))
-                    .desired_width(268.),
+                    .desired_width(find.width()),
             )
             .changed();
         let area = r.with_min_y(top + 79.).with_max_y(r.bottom() - 44.);
         let mut request = None;
         if let Some(snapshot) = &self.snapshot {
+            if changed {
+                self.matches = None;
+            }
+            let counts = self
+                .matches
+                .get_or_insert_with(|| Matches::new(snapshot, &self.search, self.filter));
+            let mut x = r.left() + 155.;
+            let mut next = self.filter;
+            for (index, (filter, title, count, width)) in [
+                (Filter::All, "Toutes", counts.total, 104.),
+                (Filter::Playing, "En lecture", counts.playing, 132.),
+                (Filter::Waiting, "En attente", counts.waiting, 132.),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let rect = box_at(x, top + 6., width, 33.);
+                if button(
+                    ui,
+                    ("app-filter", index),
+                    rect,
+                    &format!("{title}  ·  {count}"),
+                    ACTION,
+                    self.filter == filter,
+                ) {
+                    next = filter;
+                }
+                x += width + 6.;
+            }
+            if next != self.filter {
+                self.filter = next;
+                self.matches = Some(Matches::new(snapshot, &self.search, next));
+                self.reset_scroll = true;
+            }
+            let matches = self.matches.as_ref().unwrap();
             let layout = Layout::new(area);
             layout.header(ui, mix, snapshot, self.focus);
-            let query = self.search.trim().to_lowercase();
             let list = area.with_min_y(area.top() + 64.);
             let reset = std::mem::take(&mut self.reset_scroll) || changed;
             ui.scope_builder(UiBuilder::new().max_rect(list), |ui| {
+                if matches.rows.is_empty() {
+                    let hint = if snapshot.apps.is_empty() {
+                        "Aucune application détectée dans cette session."
+                    } else if matches.total == 0 {
+                        "Aucune application ne correspond à la recherche."
+                    } else if self.filter == Filter::Waiting {
+                        "Aucun routage en attente."
+                    } else {
+                        "Aucune application en lecture."
+                    };
+                    center(ui, list, hint, 15., palette.soft);
+                    return;
+                }
                 let mut scroll = ScrollArea::vertical()
                     .id_salt("app-list")
                     .auto_shrink([false, false]);
                 if reset {
                     scroll = scroll.vertical_scroll_offset(0.);
                 }
-                scroll.show(ui, |ui| {
-                    request = self.rows(ui, list, &layout, snapshot, &query);
+                scroll.show_rows(ui, 65., matches.rows.len(), |ui, range| {
+                    request = self.rows(ui, &layout, snapshot, &matches.rows[range]);
                 });
             });
         } else {
@@ -336,22 +422,13 @@ impl Applications {
     fn rows(
         &self,
         ui: &mut Ui,
-        list: Rect,
         layout: &Layout,
         snapshot: &Snapshot,
-        query: &str,
+        indices: &[usize],
     ) -> Option<(String, Change)> {
-        let palette = settings::colors(ui);
         let mut request = None;
-        let mut empty = true;
-        for app in snapshot.apps.iter().filter(|a| {
-            query.is_empty()
-                || a.name.to_lowercase().contains(query)
-                || std::path::Path::new(&a.path)
-                    .file_name()
-                    .is_some_and(|s| s.to_string_lossy().to_lowercase().contains(query))
-        }) {
-            empty = false;
+        for &index in indices {
+            let app = &snapshot.apps[index];
             let (_, band) = ui.allocate_space(vec2(ui.available_width(), 65.));
             if !ui.is_rect_visible(band) {
                 continue;
@@ -373,14 +450,6 @@ impl Applications {
                     request = Some((message, change));
                 }
             }
-        }
-        if empty {
-            let hint = if query.is_empty() {
-                "Aucune application détectée dans cette session."
-            } else {
-                "Aucune application ne correspond à la recherche."
-            };
-            center(ui, list, hint, 15., palette.soft);
         }
         request
     }
@@ -530,8 +599,7 @@ impl Layout {
             ("Arrière-plan", palette.soft)
         };
         label(ui, title.translate(vec2(0., 21.)), status, 12., color);
-        let mismatch = app.active
-            && matches!(app.selected, Some(Destination::Ondes(name)) if name != app.actual);
+        let mismatch = needs_restart_hint(app);
         let output = box_at(
             self.output_x,
             cy - 10.,
@@ -565,6 +633,14 @@ impl Layout {
         )
         .on_hover_text(format!("{}\n{}\n{}", app.path, app.actual, app.detail).trim());
     }
+}
+
+fn needs_restart_hint(app: &App) -> bool {
+    // One executable can own streams on several Windows endpoints. The
+    // catalogue joins their labels using " + ". Match whole labels only.
+    app.active
+        && matches!(app.selected, Some(Destination::Ondes(name))
+        if !app.actual.split(" + ").any(|output| output == name))
 }
 
 fn track_label(profile: &Profile, name: &str) -> String {
@@ -647,7 +723,132 @@ fn route_button(ui: &mut Ui, rect: Rect, app: &App, dest: Destination, enabled: 
             ),
         );
     }
+    focus(ui, &response, rect.expand(1.));
+    response.widget_info(|| {
+        WidgetInfo::selected(
+            WidgetType::Checkbox,
+            enabled,
+            checked,
+            format!("{} · {}", app.name, dest.label()),
+        )
+    });
     response
-        .on_hover_text(format!("{}  ·  {}", app.name, dest.label()))
+        .on_hover_ui(|ui| {
+            ui.label(format!("{}  ·  {}", app.name, dest.label()));
+        })
         .clicked()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn example(count: usize) -> Snapshot {
+        Snapshot {
+            available: [true; endpoints::SOURCES.len()],
+            apps: (0..count)
+                .map(|i| App {
+                    name: format!("Éditeur {i}"),
+                    path: format!(r"C:\Demo\Player-{i}.exe"),
+                    icon: None,
+                    active: i % 3 == 0,
+                    window: true,
+                    waiting: i % 3 == 1,
+                    actual: String::new(),
+                    outputs: vec![],
+                    selected: Some(Destination::Default),
+                    detail: String::new(),
+                    selection: None,
+                })
+                .collect(),
+            warning: None,
+        }
+    }
+
+    fn frame(ctx: &Context, apps: &mut Applications, mix: &Profile, screen: Rect) -> FullOutput {
+        ctx.run(
+            RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ctx| {
+                CentralPanel::default().show(ctx, |ui| {
+                    apps.show(ui, ui.max_rect(), mix);
+                });
+            },
+        )
+    }
+
+    #[test]
+    fn routing_filters_keep_the_original_indices_and_match_only_the_executable() {
+        let s = example(14);
+        let m = Matches::new(&s, "  pLaYeR-1 ", Filter::Waiting);
+        assert_eq!((m.total, m.waiting, m.playing), (5, 3, 1));
+        assert_eq!(m.rows, [1, 10, 13]);
+        assert_eq!(Matches::new(&s, "ÉDITEUR 1", Filter::Playing).rows, [12]);
+        assert!(Matches::new(&s, "Demo", Filter::All).rows.is_empty());
+        assert_eq!(Matches::new(&s, "", Filter::All).rows.len(), 14);
+    }
+
+    #[test]
+    fn an_active_stream_on_the_selected_bus_needs_no_restart() {
+        let mut s = example(1);
+        let app = &mut s.apps[0];
+        let target = endpoints::SOURCES[0];
+        app.selected = Some(Destination::Ondes(target));
+        app.actual = format!("Sortie HDMI + {target}");
+        assert!(!needs_restart_hint(app));
+        app.actual.push_str(" 2");
+        assert!(needs_restart_hint(app));
+        app.active = false;
+        assert!(!needs_restart_hint(app));
+    }
+
+    #[test]
+    fn opening_a_track_clears_the_previous_filter_and_draws_only_visible_rows() {
+        let ctx = Context::default();
+        settings::install(&ctx, settings::Preferences::default());
+        let mut apps = Applications {
+            snapshot: Some(example(600)),
+            filter: Filter::Waiting,
+            ..Default::default()
+        };
+        let screen = box_at(0., 0., 948., 520.);
+        let mix = Profile::default();
+        let draw = frame(&ctx, &mut apps, &mix, screen);
+        let names = draw.shapes.iter().filter(|item| matches!(&item.shape, Shape::Text(text) if text.galley.text().starts_with("Éditeur "))).count();
+        assert!((1..=6).contains(&names));
+        assert_eq!(apps.matches.as_ref().unwrap().rows.len(), 200);
+        apps.open_strip(endpoints::SOURCES[0], "Player-3.exe".into());
+        let _ = frame(&ctx, &mut apps, &mix, screen);
+        assert_eq!(apps.matches.as_ref().unwrap().rows, [3]);
+    }
+
+    #[test]
+    #[ignore = "Mesure locale de la liste sans fenêtre ni périphériques"]
+    fn measure_application_list() {
+        let ctx = Context::default();
+        settings::install(&ctx, settings::Preferences::default());
+        let mix = Profile::default();
+        for count in [60, 600] {
+            let mut apps = Applications {
+                snapshot: Some(example(count)),
+                search: "PLAYER-".into(),
+                ..Default::default()
+            };
+            let mut samples = Vec::new();
+            for i in 0..330 {
+                let start = Instant::now();
+                drop(frame(&ctx, &mut apps, &mix, box_at(0., 0., 1080., 540.)));
+                if i >= 30 {
+                    samples.push(start.elapsed().as_micros());
+                }
+            }
+            samples.sort_unstable();
+            eprintln!(
+                "{count} apps, 300 frames (us) p50={} p95={} p99={}",
+                samples[149], samples[284], samples[296]
+            );
+        }
+    }
 }

@@ -13,7 +13,7 @@ La version de RustMeeter apparaît au bas de chaque page, à gauche du bouton **
 ## Installation
 
 1. **Choisissez le mode de fonctionnement** dans le tableau ci-dessous. Pour séparer les applications ou utiliser le micro virtuel, installez [Synchronous Audio Router 0.14.0 pour Windows x64](https://github.com/eiz/SynchronousAudioRouter/releases/tag/v0.14.0) avec le fichier `SynchronousAudioRouter-0.14.0.433-x64.msi` de l’éditeur.
-2. **Version installable**. Quittez la console avec **Quitter RustMeeter** dans la zone de notification, puis ouvrez `RustMeeter-0.2.20-windows-x64-setup.exe`. Une nouvelle installation utilise `%LOCALAPPDATA%\Programs\RustMeeter`. Une mise à jour conserve le dossier de l’installation existante pour retrouver les profils, les réglages, la session et le démarrage Windows. Ouvrez **RustMeeter** depuis le menu Démarrer. Le pilote SAR est facultatif et s’installe séparément. RustApps fournit RustPilot pour les mises à jour groupées.
+2. **Version installable**. Quittez la console avec **Quitter RustMeeter** dans la zone de notification, puis ouvrez `RustMeeter-0.2.21-windows-x64-setup.exe`. Une nouvelle installation utilise `%LOCALAPPDATA%\Programs\RustMeeter`. Une mise à jour conserve le dossier de l’installation existante pour retrouver les profils, les réglages, la session et le démarrage Windows. Ouvrez **RustMeeter** depuis le menu Démarrer. Le pilote SAR est facultatif et s’installe séparément. RustApps fournit RustPilot pour les mises à jour groupées.
 3. Baissez le volume d’écoute et libérez les périphériques que d’autres logiciels utilisent en exclusivité. Sans session enregistrée, le mix reste **En veille**. Dès qu’une session valide existe, RustMeeter démarre le mix à chaque lancement, y compris depuis le menu Démarrer. La première entrée est coupée et les effets vocaux sont désactivés à la reprise.
 
 | Mode | Matériel et logiciel | Possibilités |
@@ -58,6 +58,8 @@ Pour une première écoute, commencez avec une seule application. Vous pourrez e
 > **Microphone** — Une entrée sélectionnée est ouverte pendant le mix, même si sa piste est coupée. Laissez **Aucun** si vous ne voulez pas ouvrir le micro. Pour entendre votre voix, utilisez un casque afin d’éviter le larsen.
 
 ## Routage
+
+Dans **Applications**, les filtres **Toutes**, **En lecture** et **En attente** indiquent combien d’applications correspondent à la recherche. Choisissez **En attente** pour retrouver les sorties demandées avant le premier son ou encore indisponibles. Le filtre ne change ni le mix ni les choix de sortie.
 
 Une **piste** reçoit le son d’une source. Un **bus** regroupe les pistes qui lui sont envoyées. Chaque bouton d’envoi agit indépendamment. Activer A2 ne désactive pas A1.
 
