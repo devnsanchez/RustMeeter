@@ -1,6 +1,7 @@
 //! Save a stable mix on the control thread, including when the window is hidden.
 //! Neither the audio callback nor the MIDI worker accesses the file.
 use super::{Console, Duration, Instant, Profile, data_path};
+use crate::profile::library;
 use std::path::PathBuf;
 
 const QUIET: Duration = Duration::from_millis(650);
@@ -125,16 +126,25 @@ impl Session {
 }
 
 impl Console {
-    pub(super) fn reload_mix(&mut self, file: &str) -> Result<(), String> {
-        let profile = Profile::load(&data_path(file))?;
+    pub(super) fn reload_mix(&mut self, name: &str) -> Result<(), String> {
+        let name = name.trim();
+        let from_session = name.eq_ignore_ascii_case("session");
+        // Resolve and validate the entire profile before interrupting either worker.
+        let profile = if from_session {
+            Profile::load(&data_path("Session.json"))?
+        } else if name.eq_ignore_ascii_case("patou") {
+            Profile::load(&data_path("Patou.json"))?
+        } else {
+            library::Library::read(&library::path())?.load(name)?
+        };
         self.login.cancel_audio();
         self.login.cancel_midi();
         self.link = None;
         self.engine = None;
         self.mix = profile;
         self.refresh();
-        self.session.loaded(&self.mix, file == "Session.json");
-        self.message = format!("{file} chargé");
+        self.session.loaded(&self.mix, from_session);
+        self.message = format!("Profil « {} » chargé · Mix en veille", self.mix.name);
         Ok(())
     }
 }

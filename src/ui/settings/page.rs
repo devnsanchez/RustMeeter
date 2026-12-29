@@ -698,7 +698,7 @@ impl Preferences {
             ui,
             apps,
             "Icônes des applications",
-            "Montre les applications associées à la piste dans les notifications.",
+            "Affiche les applications ouvertes sur la piste, même sans lecture.",
             &mut p.icons,
         );
         let status = |on| if on { "oui" } else { "non" };

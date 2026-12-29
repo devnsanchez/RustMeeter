@@ -8,7 +8,7 @@ impl Console {
     pub(super) fn other_dialog_open(&self) -> bool {
         self.confirm_close
             || self.confirm_start
-            || self.confirm_restore
+            || self.profiles.is_some()
             || self.editor.is_some()
             || self.selected.is_some()
             || self.settings.confirm_reset

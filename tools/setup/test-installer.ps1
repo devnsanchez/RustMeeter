@@ -72,7 +72,7 @@ foreach ($file in 'RustMeeter.exe','Patou.json','Guide.md','LICENCE-SAR.txt','LI
 }
 if (!(Test-Path -LiteralPath "$menu/RustMeeter.lnk")) { throw 'Raccourci absent.' }
 $private = @{}
-foreach ($file in 'Patou.json','Session.json','Preferences.json','RoutagesEnAttente.json','Disposition.json',
+foreach ($file in 'Patou.json','Session.json','Profils.json','Preferences.json','RoutagesEnAttente.json','Disposition.json',
                   'IconesApplications.json','RepliWindows.json','notes.txt','docs/personnel.txt') {
     Set-Content -LiteralPath "$app/$file" -Value '{"essai":"personnalisé"}' -Encoding utf8NoBOM
     $private[$file] = (Get-FileHash -LiteralPath "$app/$file").Hash

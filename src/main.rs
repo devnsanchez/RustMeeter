@@ -22,6 +22,7 @@ fn main() -> eframe::Result<()> {
     if let Some(code) = updates::install::run_helper(&args) {
         std::process::exit(code);
     }
+    let _midi_runtime = midi::keep_runtime();
     if args.len() == 4 && args[1] == "--verify" {
         if let Err(e) = verify::check(args[2].as_ref(), args[3].as_ref()) {
             let _ = std::fs::write(&args[3], e);

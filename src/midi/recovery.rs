@@ -1,14 +1,16 @@
-//! Own both WinMM handles on the MIDI thread. Neither enumeration nor a USB
+//! Own both MIDI handles on the MIDI thread. Neither enumeration nor a USB
 //! reset waits for an egui repaint or holds the controls lock during I/O.
-use super::{Decoder, Event, State, korg, port, watch::Watch};
+use super::{Decoder, Event, State, korg, matches_port, watch::Watch, winrt};
 use midir::{
-    MidiInput, MidiInputConnection, MidiInputPort, MidiOutput, MidiOutputConnection, MidiOutputPort,
+    MidiIO, MidiInput, MidiInputConnection, MidiInputPort, MidiOutput, MidiOutputConnection,
+    MidiOutputPort,
 };
 use std::sync::{
     Arc, Mutex,
     mpsc::{Receiver, RecvTimeoutError, SyncSender},
 };
 use std::time::{Duration, Instant};
+use windows::core::HSTRING;
 
 const TICK: Duration = Duration::from_millis(150);
 const SETTLE: Duration = Duration::from_millis(850);
@@ -31,32 +33,106 @@ struct WinMidi {
     input: String,
     output: String,
     events: SyncSender<Event>,
+    runtime: Option<winrt::Apartment>,
+}
+
+#[derive(PartialEq, Debug)]
+enum Backend<M, R> {
+    WinMm(M),
+    WinRt(R),
+}
+
+fn unique<T>(
+    name: &str,
+    ports: impl IntoIterator<Item = (String, T)>,
+) -> Result<Option<T>, String> {
+    let mut matches = ports
+        .into_iter()
+        .filter(|(actual, _)| matches_port(actual, name));
+    let first = matches.next();
+    if matches.next().is_some() {
+        return Err(format!("Plusieurs ports portent le nom {name}."));
+    }
+    Ok(first.map(|(_, port)| port))
+}
+
+fn choose<T>(
+    name: &str,
+    ports: impl IntoIterator<Item = (String, T)>,
+    fallback: impl FnOnce() -> Vec<(String, HSTRING)>,
+    missing: impl FnOnce() -> String,
+) -> Result<Backend<T, HSTRING>, String> {
+    if let Some(port) = unique(name, ports)? {
+        return Ok(Backend::WinMm(port));
+    }
+    if winrt::korg(name)
+        && let Some(id) = unique(name, fallback())?
+    {
+        return Ok(Backend::WinRt(id));
+    }
+    Err(missing())
+}
+
+impl WinMidi {
+    fn port<T: MidiIO>(
+        &self,
+        api: &T,
+        name: &str,
+        direction: winrt::Direction,
+        missing: impl FnOnce() -> String,
+    ) -> Result<Backend<T::Port, HSTRING>, String> {
+        let ports = api
+            .ports()
+            .into_iter()
+            .filter_map(|p| api.port_name(&p).ok().map(|n| (n, p)));
+        choose(
+            name,
+            ports,
+            || {
+                self.runtime
+                    .as_ref()
+                    .and_then(|_| winrt::ports(direction).ok())
+                    .unwrap_or_default()
+            },
+            missing,
+        )
+    }
 }
 
 impl Hardware for WinMidi {
-    type Input = MidiInputPort;
-    type Output = MidiOutputPort;
-    type Listener = MidiInputConnection<()>;
-    type Sender = MidiOutputConnection;
+    type Input = Backend<MidiInputPort, HSTRING>;
+    type Output = Backend<MidiOutputPort, HSTRING>;
+    type Listener = Backend<MidiInputConnection<()>, winrt::Listener>;
+    type Sender = Backend<MidiOutputConnection, winrt::Output>;
 
     fn input(&self) -> Result<Self::Input, String> {
-        port(
+        self.port(
             &MidiInput::new("RustMeeter").map_err(|e| e.to_string())?,
             &self.input,
+            winrt::Direction::Input,
             || korg::missing_input(&self.input),
         )
     }
 
     fn output(&self) -> Result<Self::Output, String> {
-        port(
+        self.port(
             &MidiOutput::new("RustMeeter").map_err(|e| e.to_string())?,
             &self.output,
+            winrt::Direction::Output,
             || format!("Sortie {} introuvable.", self.output),
         )
     }
 
     fn listen(&self, port: &Self::Input, epoch: u64) -> Result<Self::Listener, String> {
         let tx = self.events.clone();
+        let port = match port {
+            Backend::WinMm(port) => port,
+            Backend::WinRt(id) => {
+                return winrt::Listener::open(id, tx, epoch)
+                    .map(Backend::WinRt)
+                    .map_err(|e| format!("Entrée {} indisponible · {e}", self.input));
+            }
+        };
         MidiInput::new("RustMeeter")
             .map_err(|e| e.to_string())?
             .connect(
@@ -69,25 +145,36 @@ impl Hardware for WinMidi {
                 },
                 (),
             )
+            .map(Backend::WinMm)
             .map_err(|_| format!("Port {} occupé ou indisponible.", self.input))
     }
 
     fn connect(&self, port: &Self::Output) -> Result<Self::Sender, String> {
-        MidiOutput::new("RustMeeter")
-            .map_err(|e| e.to_string())?
-            .connect(port, "RustMeeter")
-            .map_err(|e| e.to_string())
+        match port {
+            Backend::WinMm(port) => MidiOutput::new("RustMeeter")
+                .map_err(|e| e.to_string())?
+                .connect(port, "RustMeeter")
+                .map(Backend::WinMm)
+                .map_err(|e| e.to_string()),
+            Backend::WinRt(id) => winrt::Output::open(id)
+                .map(Backend::WinRt)
+                .map_err(|e| e.to_string()),
+        }
     }
 
     fn send(sender: &mut Self::Sender, bytes: &[u8; 3]) -> bool {
-        sender.send(bytes).is_ok()
+        match sender {
+            Backend::WinMm(out) => out.send(bytes).is_ok(),
+            Backend::WinRt(out) => out.send(bytes).is_ok(),
+        }
     }
 }
 
 struct Session<H: Hardware> {
-    hardware: H,
     input: Option<(H::Input, H::Listener)>,
     output: Option<(H::Output, H::Sender)>,
+    // Drop the ports before the WinRT apartment owned by the backend.
+    hardware: H,
     shared: Arc<Mutex<State>>,
     feedback: bool,
     decoder: Decoder,
@@ -239,12 +326,14 @@ pub(super) fn listen(
     rx: Receiver<Event>,
     feedback: bool,
 ) {
+    let runtime = winrt::Apartment::enter().ok();
     let hardware = {
         let state = shared.lock().unwrap();
         WinMidi {
             input: state.profile.midi_in.clone(),
             output: state.profile.midi_out.clone(),
             events,
+            runtime,
         }
     };
     let feedback = feedback && !hardware.output.trim().is_empty();

@@ -1,6 +1,9 @@
 use super::*;
 use crate::app_audio::{self, App, Change, Destination, Snapshot};
-use std::{collections::HashMap, sync::mpsc};
+use std::{
+    collections::HashMap,
+    sync::{Arc, mpsc},
+};
 
 mod strip;
 
@@ -9,7 +12,7 @@ const COLS: usize = endpoints::SOURCES.len() + 1;
 type Reply = (bool, Result<Snapshot, String>);
 
 struct Worker {
-    request: mpsc::Sender<Option<Change>>,
+    request: Arc<mpsc::Sender<Option<Change>>>,
     updates: mpsc::Receiver<Reply>,
 }
 
@@ -19,6 +22,8 @@ impl Worker {
     // wait for windows, processes, icons or the UI.
     fn start(ctx: Context) -> std::io::Result<Self> {
         let (request, commands) = mpsc::channel::<Option<Change>>();
+        let request = Arc::new(request);
+        app_audio::assigned::connect(&request);
         let (replies, updates) = mpsc::sync_channel(2);
         std::thread::Builder::new()
             .name("RustMeeter · Applications".into())
@@ -28,6 +33,9 @@ impl Worker {
                 loop {
                     let action = command.is_some();
                     let result = app_audio::inspect(command.take(), &cached);
+                    if !action && result.is_err() {
+                        app_audio::assigned::publish(&[]);
+                    }
                     let waiting = result
                         .as_ref()
                         .is_ok_and(|s| s.apps.iter().any(|a| a.waiting && a.actual.is_empty()));

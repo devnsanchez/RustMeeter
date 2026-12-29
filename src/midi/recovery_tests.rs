@@ -2,6 +2,57 @@ use super::*;
 use crate::{midi::Binding, profile::Profile};
 use std::cell::Cell;
 
+#[test]
+fn missing_korg_uses_only_a_unique_matching_windows_endpoint() {
+    let name = "nanoKONTROL2";
+    let windows = || vec![("2- nanoKONTROL2".to_owned(), HSTRING::from("in"))];
+    let none = Vec::<(String, u8)>::new();
+    let missing = || "absent".to_owned();
+    assert_eq!(
+        choose(name, none.clone(), windows, missing),
+        Ok(Backend::WinRt(HSTRING::from("in")))
+    );
+    assert_eq!(
+        choose("nanoKONTROL2 3", none.clone(), windows, missing),
+        Err(missing())
+    );
+    assert_eq!(
+        choose(
+            "Autre",
+            none.clone(),
+            || panic!("wrong controller"),
+            missing
+        ),
+        Err(missing())
+    );
+    let duplicate = || [windows(), windows()].concat();
+    assert!(
+        choose(name, none, duplicate, missing)
+            .unwrap_err()
+            .contains("Plusieurs")
+    );
+    let matched = (name.to_owned(), 1);
+    assert_eq!(
+        choose(
+            name,
+            [matched.clone()],
+            || panic!("already present"),
+            missing
+        ),
+        Ok(Backend::WinMm(1))
+    );
+    assert!(
+        choose(
+            name,
+            [matched.clone(), matched],
+            || panic!("ambiguous"),
+            missing
+        )
+        .unwrap_err()
+        .contains("Plusieurs")
+    );
+}
+
 #[derive(Default)]
 struct Fake {
     input: Option<u8>,

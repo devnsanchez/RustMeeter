@@ -1,6 +1,7 @@
 //! RustPilot edits are consumed on the control thread, between the MIDI pull
 //! and commit. Nothing here opens a GUI, injects inputs or runs in a callback.
 use super::*;
+use crate::profile::library::{self, Edit, Library};
 use crate::{dsp::VOICE_NAMES, startup};
 use serde_json::{Value, json};
 use std::sync::LazyLock;
@@ -92,6 +93,21 @@ fn voice_state(p: &Profile) -> Value {
 fn mix_state(p: &Profile) -> Value {
     json!({"name":p.name,"labels":p.labels,"inputs":p.inputs,"outputs":p.outputs,
         "channels":p.channels,"bus_names":BUS,"buses":p.buses,"voice":voice_state(p)})
+}
+
+fn profile_command(path: &std::path::Path, mix: &Profile, action: &str, a: &Value) -> Reply {
+    let mut library = Library::read(path)?;
+    if action != "profile.list" {
+        let name = a["name"].as_str().ok_or("Nom du profil attendu.")?;
+        let edit = match action {
+            "profile.create" => Edit::Create(name, mix),
+            "profile.replace" => Edit::Replace(name, mix),
+            "profile.delete" => Edit::Delete(name),
+            _ => return Err("Commande de profil inconnue.".into()),
+        };
+        library.apply(path, edit)?;
+    }
+    Ok(json!({"profiles":library.names().collect::<Vec<_>>(), "profile":mix.name}))
 }
 
 fn change_mix(p: &mut Profile, action: &str, a: &Value) -> Reply {
@@ -358,16 +374,6 @@ impl Console {
             "driver_error":self.driver_error})
     }
 
-    fn load_profile(&mut self, profile: &Value) -> Reply {
-        let file = match profile.as_str() {
-            Some("session") => "Session.json",
-            Some("patou") => "Patou.json",
-            _ => return Err("Profil session ou patou attendu.".into()),
-        };
-        self.reload_mix(file)?;
-        Ok(self.pilot_state())
-    }
-
     fn pilot_audio(&mut self, action: &str, a: &Value) -> Reply {
         if action == "audio.stop" {
             self.login.cancel_audio();
@@ -417,14 +423,7 @@ impl Console {
             return Err("Fermeture de RustMeeter en cours.".into());
         }
         if write {
-            if (self.confirm_restore
-                || self.confirm_start
-                || self.confirm_close
-                || self.settings.confirm_reset
-                || self.editor.is_some()
-                || self.selected.is_some())
-                && action != "audio.stop"
-            {
+            if self.other_dialog_open() && action != "audio.stop" {
                 return Err("Une modification est déjà ouverte dans RustMeeter.".into());
             }
             ctx.request_repaint();
@@ -510,7 +509,13 @@ impl Console {
                 self.message = "Session enregistrée.".into();
                 Ok(self.pilot_state())
             }
-            "profile.load" => self.load_profile(&a["profile"]),
+            "profile.list" | "profile.create" | "profile.replace" | "profile.delete" => {
+                profile_command(&library::path(), &self.mix, action, a)
+            }
+            "profile.load" => {
+                self.reload_mix(a["profile"].as_str().ok_or("Nom du profil attendu.")?)?;
+                Ok(self.pilot_state())
+            }
             "prefs.get" => Ok(self.settings.pilot_state()),
             "prefs.set" | "prefs.reset" | "prefs.undo" => {
                 let prefs = match action {
@@ -576,8 +581,19 @@ mod tests {
             .collect::<std::collections::BTreeSet<_>>();
         assert_eq!(names.len(), COMMANDS.len());
         assert_eq!(validate("state", &json!({})), Ok(false));
+        assert_eq!(validate("profile.list", &json!({})), Ok(false));
+        assert_eq!(validate("profile.save", &json!({})), Ok(true));
+        assert_eq!(validate("profile.create", &json!({"name":"Jeu"})), Ok(true));
+        assert_eq!(
+            validate("profile.load", &json!({"profile":"Jeu","confirm":true})),
+            Ok(true)
+        );
         assert_eq!(validate("audio.start", &json!({"confirm":true})), Ok(true));
         for (command, args) in [
+            ("profile.create", json!({"name":"Jeu","path":"fichier"})),
+            ("profile.replace", json!({"name":"Jeu"})),
+            ("profile.delete", json!({"name":"Jeu","confirm":false})),
+            ("profile.load", json!({"profile":"Jeu"})),
             ("audio.start", json!({})),
             ("quit", json!({"confirm":false})),
             ("state", json!({"path":"x"})),
@@ -587,6 +603,27 @@ mod tests {
         ] {
             assert!(validate(command, &args).is_err());
         }
+    }
+
+    #[test]
+    fn named_profiles_via_pilot_leave_the_current_session_alone() {
+        let path =
+            std::env::temp_dir().join(format!("rm-pilot-profiles-{}.json", std::process::id()));
+        let mut mix = Profile::default();
+        let create = json!({"name":"Studio"});
+        let confirmed = json!({"name":"Studio","confirm":true});
+        let reply = profile_command(&path, &mix, "profile.create", &create).unwrap();
+        assert_eq!(reply["profile"], mix.name);
+        assert_eq!(reply["profiles"], json!(["Studio"]));
+        assert!(profile_command(&path, &mix, "profile.create", &create).is_err());
+        mix.channels[0].gain = -9.;
+        profile_command(&path, &mix, "profile.replace", &confirmed).unwrap();
+        let saved = Library::read(&path).unwrap().load("Studio").unwrap();
+        assert_eq!(saved.channels[0].gain, -9.);
+        profile_command(&path, &mix, "profile.delete", &confirmed).unwrap();
+        let reply = profile_command(&path, &mix, "profile.list", &json!({})).unwrap();
+        assert_eq!(reply["profiles"], json!([]));
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

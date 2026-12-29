@@ -1,7 +1,7 @@
 use crate::audio::{Controls, Publisher};
 use crate::dsp::VOICE_NAMES;
 use crate::profile::{BUS, Profile};
-use midir::{MidiIO, MidiInput, MidiOutput};
+use midir::{MidiInput, MidiOutput};
 use serde::{Deserialize, Serialize};
 use std::sync::{
     Arc, Mutex,
@@ -14,6 +14,12 @@ mod korg;
 mod recovery;
 #[path = "midi/watch.rs"]
 mod watch;
+#[path = "midi/winrt.rs"]
+mod winrt;
+
+pub(crate) fn keep_runtime() -> Option<impl Drop> {
+    winrt::Runtime::keep_alive().ok()
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Binding {
@@ -348,22 +354,6 @@ pub fn matches_port(actual: &str, name: &str) -> bool {
                 .is_some_and(|(model, n)| numbered(n, model)))
 }
 
-fn port<T: MidiIO>(
-    api: &T,
-    name: &str,
-    missing: impl FnOnce() -> String,
-) -> Result<T::Port, String> {
-    let mut matched = api
-        .ports()
-        .into_iter()
-        .filter(|p| api.port_name(p).is_ok_and(|n| matches_port(&n, name)));
-    let p = matched.next().ok_or_else(missing)?;
-    if matched.next().is_some() {
-        return Err(format!("Plusieurs ports portent le nom {name}."));
-    }
-    Ok(p)
-}
-
 pub fn input_warning(inputs: &[String], name: &str) -> Option<String> {
     if name.trim().is_empty() || inputs.iter().any(|port| matches_port(port, name)) {
         return None;
@@ -374,17 +364,26 @@ pub fn input_warning(inputs: &[String], name: &str) -> Option<String> {
 pub fn ports() -> Result<(Vec<String>, Vec<String>), String> {
     let input = MidiInput::new("RustMeeter").map_err(|e| e.to_string())?;
     let out = MidiOutput::new("RustMeeter").map_err(|e| e.to_string())?;
-    Ok((
-        input
-            .ports()
-            .iter()
-            .filter_map(|p| input.port_name(p).ok())
-            .collect(),
-        out.ports()
-            .iter()
-            .filter_map(|p| out.port_name(p).ok())
-            .collect(),
-    ))
+    let mut inputs = input
+        .ports()
+        .iter()
+        .filter_map(|p| input.port_name(p).ok())
+        .collect();
+    let mut outputs = out
+        .ports()
+        .iter()
+        .filter_map(|p| out.port_name(p).ok())
+        .collect();
+    winrt::supplement(&mut inputs, &mut outputs);
+    Ok((inputs, outputs))
+}
+
+// Probe the alternative inventory independently in --verify, even on a
+// machine where WinMM currently sees both ports. Never open either port.
+pub fn korg_winrt_ports() -> (Vec<String>, Vec<String>) {
+    let (mut inputs, mut outputs) = (Vec::new(), Vec::new());
+    winrt::supplement(&mut inputs, &mut outputs);
+    (inputs, outputs)
 }
 
 impl Link {

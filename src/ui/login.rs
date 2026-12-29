@@ -217,7 +217,7 @@ impl Console {
         }
         // Never start streams while a device picker or confirmation is open.
         if self.confirm_start
-            || self.confirm_restore
+            || self.profiles.is_some()
             || self.selected.is_some()
             || self.confirm_close
             || self.settings.confirm_reset

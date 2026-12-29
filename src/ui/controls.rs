@@ -111,6 +111,42 @@ pub fn section(ui: &Ui, x: f32, y: f32, title: &str, count: &str, color: Color32
     center(ui, at, count, 12., color);
 }
 pub fn button(ui: &mut Ui, id: impl Hash, r: Rect, title: &str, c: Color32, on: bool) -> bool {
+    button_response(ui, id, r, title, c, on).clicked()
+}
+
+pub fn button_response(
+    ui: &mut Ui,
+    id: impl Hash,
+    r: Rect,
+    title: &str,
+    c: Color32,
+    on: bool,
+) -> Response {
+    let (response, fg) = button_face(ui, id, r, title, c, on);
+    clipped(
+        ui,
+        r,
+        title,
+        if r.height() > 33. {
+            14.
+        } else if r.width() < 40. {
+            12.
+        } else {
+            13.
+        },
+        fg,
+    );
+    response
+}
+
+pub fn button_face(
+    ui: &mut Ui,
+    id: impl Hash,
+    r: Rect,
+    title: &str,
+    c: Color32,
+    on: bool,
+) -> (Response, Color32) {
     let palette = colors(ui);
     let response = ui
         .interact(r, ui.id().with(id), Sense::click())
@@ -141,20 +177,7 @@ pub fn button(ui: &mut Ui, id: impl Hash, r: Rect, title: &str, c: Color32, on: 
     );
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, title));
     focus(ui, &response, r.expand(1.));
-    clipped(
-        ui,
-        r,
-        title,
-        if r.height() > 33. {
-            14.
-        } else if r.width() < 40. {
-            12.
-        } else {
-            13.
-        },
-        fg,
-    );
-    response.clicked()
+    (response, fg)
 }
 pub fn panel_button(ui: &mut Ui, r: Rect, id: impl Hash) -> bool {
     let palette = colors(ui);
@@ -302,14 +325,51 @@ fn volume_at(v: f32) -> f32 {
     };
     (g * 10.).round() / 10.
 }
+// Cache small groups so a moving peak only retessellates the segments that
+// change color. FrameCache evicts unused geometry after the next frame.
+#[derive(Default)]
+struct MeterPainter;
+
+#[derive(Clone, Copy)]
+struct Segments<'a> {
+    scale: f32,
+    rects: &'a [(Rect, Color32)],
+}
+
+impl Hash for Segments<'_> {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.scale.to_bits().hash(state);
+        for (r, color) in self.rects {
+            [r.min.x, r.min.y, r.max.x, r.max.y]
+                .map(f32::to_bits)
+                .hash(state);
+            color.hash(state);
+        }
+    }
+}
+
+impl cache::ComputerMut<Segments<'_>, Shape> for MeterPainter {
+    fn compute(&mut self, segments: Segments<'_>) -> Shape {
+        // Plain filled rectangles need neither glyphs nor a disc atlas.
+        let mut painter =
+            epaint::Tessellator::new(segments.scale, Default::default(), [1, 1], vec![]);
+        let mut mesh = Mesh::default();
+        for &(rect, color) in segments.rects {
+            painter.tessellate_rect(&epaint::RectShape::filled(rect, 1, color), &mut mesh);
+        }
+        Shape::Mesh(mesh.into())
+    }
+}
+
 pub(super) fn meter(ui: &Ui, r: Rect, level: f32, vertical: bool) {
-    let palette = colors(ui);
+    let prefs = current(ui);
+    let palette = prefs.colors();
     let fraction = if level > 0. {
         (1. + level.log10() / 3.).clamp(0., 1.)
     } else {
         0.
     };
-    if current(ui).meter == Meter::Solid {
+    if prefs.meter == Meter::Solid {
         fill(ui, r, 1, palette.line);
         for (start, end, color) in [
             (0., 0.8, palette.primary),
@@ -336,7 +396,7 @@ pub(super) fn meter(ui: &Ui, r: Rect, level: f32, vertical: bool) {
     } else {
         (r.width() / 5.) as usize
     };
-    for k in 0..n {
+    let segments = (0..n).map(|k| {
         let at = k as f32 / n as f32;
         let color = if at >= fraction {
             palette.line
@@ -354,8 +414,28 @@ pub(super) fn meter(ui: &Ui, r: Rect, level: f32, vertical: bool) {
             let w = r.width() / n as f32;
             box_at(r.left() + w * k as f32, r.top(), w - 1., r.height())
         };
-        fill(ui, rect, 1, color);
+        (rect, color)
+    });
+    if !ui.clip_rect().contains_rect(r)
+        || ui.painter().opacity() != 1.0
+        || !ui.ctx().tessellation_options(|o| *o == Default::default())
+    {
+        ui.painter()
+            .extend(segments.map(|(rect, color)| Shape::rect_filled(rect, 1, color)));
+        return;
     }
+    let scale = ui.ctx().pixels_per_point();
+    let rects: Vec<_> = segments.collect();
+    let shapes: Vec<_> = ui.memory_mut(|memory| {
+        let cache = memory
+            .caches
+            .cache::<cache::FrameCache<Shape, MeterPainter>>();
+        rects
+            .chunks(8)
+            .map(|rects| cache.get(Segments { scale, rects }))
+            .collect()
+    });
+    ui.painter().extend(shapes);
 }
 fn fader(ui: &mut Ui, r: Rect, id: impl Hash, gain: &mut f32, hue: Color32, vertical: bool) {
     let prefs = current(ui);
@@ -459,27 +539,32 @@ fn fader(ui: &mut Ui, r: Rect, id: impl Hash, gain: &mut f32, hue: Color32, vert
 
 fn graduations(ui: &Ui, x: f32, base: f32, len: f32, hue: Color32) {
     let palette = colors(ui);
-    for stop in [12., 6., 0., -6., -12., -24., -36., -48., -60.] {
+    for (stop, label) in [
+        (12., "+12"),
+        (6., "+6"),
+        (0., "0"),
+        (-6., "-6"),
+        (-12., "-12"),
+        (-24., "-24"),
+        (-36., "-36"),
+        (-48., "-48"),
+        (-60., "−∞"),
+    ] {
         let ty = base - len * volume_pos(stop);
         let major = stop == 0.;
         let color = if major { hue } else { palette.soft };
         if len >= 185. || (![6., -6., -36., -48.].contains(&stop) && (len >= 104. || stop != -24.))
         {
-            let label = if stop == -60. {
-                "−∞".into()
-            } else if stop > 0. {
-                format!("+{stop}")
-            } else {
-                stop.to_string()
-            };
-            right(ui, x - 26., ty, &label, 11., color);
+            right(ui, x - 26., ty, label, 11., color);
         }
         let tick = Stroke::new(
             if major { 2_f32 } else { 1_f32 },
             if major { hue } else { BORDER },
         );
-        ui.painter().hline(x - 17. ..=x - 9., ty, tick);
-        ui.painter().hline(x + 9. ..=x + 17., ty, tick);
+        ui.painter().extend([
+            Shape::hline(x - 17. ..=x - 9., ty, tick),
+            Shape::hline(x + 9. ..=x + 17., ty, tick),
+        ]);
     }
 }
 
@@ -926,6 +1011,127 @@ pub fn master(
 mod tests {
     use super::super::settings::{Preferences, install};
     use super::*;
+
+    #[test]
+    #[ignore = "Mesure locale du rendu egui sans fenêtre ni périphériques"]
+    fn bench_meters_and_scales() {
+        use std::{hint::black_box, time::Instant};
+
+        const WARMUP: usize = 100;
+        const SAMPLES: usize = 2000;
+        let ctx = Context::default();
+        install(&ctx, Preferences::default());
+        let mut paint = Vec::with_capacity(SAMPLES);
+        let mut total = Vec::with_capacity(SAMPLES);
+        for frame in 0..WARMUP + SAMPLES {
+            let start = Instant::now();
+            let output = ctx.run(RawInput::default(), |ctx| {
+                CentralPanel::default().show(ctx, |ui| {
+                    for i in 0..16 {
+                        let x = 70. + (i % 8) as f32 * 145.;
+                        let y = 30. + (i / 8) as f32 * 240.;
+                        let peak = ((frame + i * 7) % 101) as f32 / 100.;
+                        meter(ui, box_at(x + 24., y, 5., 200.), peak, true);
+                        graduations(ui, x, y + 200., 200., ACTION);
+                    }
+                });
+            });
+            let elapsed = start.elapsed();
+            black_box(ctx.tessellate(output.shapes, output.pixels_per_point));
+            if frame >= WARMUP {
+                paint.push(elapsed.as_nanos());
+                total.push(start.elapsed().as_nanos());
+            }
+        }
+        for (stage, mut times) in [("paint", paint), ("paint+tessellation", total)] {
+            times.sort_unstable();
+            let percentile = |p: usize| times[(SAMPLES * p / 100) - 1];
+            eprintln!(
+                "16 meters {stage} n={SAMPLES} ns p50={} p95={} p99={} max={} >16ms={}",
+                percentile(50),
+                percentile(95),
+                percentile(99),
+                times[SAMPLES - 1],
+                times.iter().filter(|&&ns| ns > 16_000_000).count()
+            );
+        }
+    }
+
+    #[test]
+    fn segmented_meters_preserve_order_geometry_and_peak_colors() {
+        let ctx = Context::default();
+        let prefs = Preferences::default();
+        install(&ctx, prefs);
+        let palette = prefs.colors();
+        for vertical in [true, false] {
+            let bounds = if vertical {
+                box_at(20., 20., 5., 200.)
+            } else {
+                box_at(20., 20., 200., 5.)
+            };
+            for (scale, level) in [(1., 0.), (1., 1.), (1.25, 1.), (1.25, 0.), (1.25, 0.)] {
+                ctx.set_pixels_per_point(scale);
+                let output = ctx.run(RawInput::default(), |ctx| {
+                    CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+                        meter(ui, bounds, level, vertical);
+                    });
+                });
+                let mut expected_mesh = Mesh::default();
+                let mut painter = epaint::Tessellator::new(
+                    output.pixels_per_point,
+                    Default::default(),
+                    [1, 1],
+                    vec![],
+                );
+                for k in 0..40 {
+                    let offset = k as f32 * 5.;
+                    let expected = if vertical {
+                        box_at(20., 215. - offset, 5., 4.)
+                    } else {
+                        box_at(20. + offset, 20., 4., 5.)
+                    };
+                    let color = match k {
+                        _ if level == 0. => palette.line,
+                        0..=32 => palette.primary,
+                        33..=38 => AMBER,
+                        _ => RED,
+                    };
+                    painter.tessellate_rect(
+                        &epaint::RectShape::filled(expected, 1, color),
+                        &mut expected_mesh,
+                    );
+                }
+                let meshes = ctx.tessellate(output.shapes, output.pixels_per_point);
+                assert_eq!(meshes.len(), 1);
+                let epaint::Primitive::Mesh(actual) = &meshes[0].primitive else {
+                    panic!("missing meter mesh")
+                };
+                assert_eq!(actual, &expected_mesh);
+            }
+        }
+    }
+
+    #[test]
+    fn full_scale_keeps_all_gain_labels() {
+        let ctx = Context::default();
+        let output = ctx.run(RawInput::default(), |ctx| {
+            CentralPanel::default().show(ctx, |ui| {
+                graduations(ui, 70., 230., 200., ACTION);
+            });
+        });
+        let labels: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|item| match &item.shape {
+                Shape::Text(text) => Some(text.galley.text()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            labels,
+            ["+12", "+6", "0", "-6", "-12", "-24", "-36", "-48", "−∞"]
+        );
+    }
 
     fn pointer(input: Rect, output: Rect, p: &mut Profile) -> impl FnMut(f32, f32) -> (bool, bool) {
         let ctx = Context::default();

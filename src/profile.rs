@@ -5,6 +5,9 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[path = "profile/library.rs"]
+pub mod library;
+
 pub const BUS: [&str; 8] = ["A1", "A2", "A3", "A4", "A5", "B1", "B2", "B3"];
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -67,8 +70,13 @@ pub fn data_path(name: &str) -> PathBuf {
 impl Profile {
     pub fn load(path: &Path) -> Result<Self, String> {
         let data = fs::read(path).map_err(|e| e.to_string())?;
-        let mut p: Self = serde_json::from_slice(&data).map_err(|e| e.to_string())?;
-        if p.bindings.iter().any(|b| {
+        let p: Self = serde_json::from_slice(&data).map_err(|e| e.to_string())?;
+        p.validate()?;
+        Ok(p.prepared())
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        if self.bindings.iter().any(|b| {
             b.action().is_none()
                 || !(176..=191).contains(&b.status)
                 || b.cc > 127
@@ -77,24 +85,28 @@ impl Profile {
         }) {
             return Err("Commande MIDI incompatible dans le profil".into());
         }
-        if p.channels.iter().any(|c| {
+        if self.channels.iter().any(|c| {
             !(-60.0..=12.0).contains(&c.gain)
                 || !(-1.0..=1.0).contains(&c.pan)
                 || !(-80.0..=-10.0).contains(&c.gate)
                 || !(0.0..=1.0).contains(&c.comp)
-        }) || p.buses.iter().any(|b| !(-60.0..=12.0).contains(&b.gain))
+        }) || self.buses.iter().any(|b| !(-60.0..=12.0).contains(&b.gain))
         {
             return Err("Niveau hors limites dans le profil".into());
         }
-        if p.voice.amounts.iter().any(|&v| v > 127)
-            || (p.voice.amounts[0] != 0 && p.voice.amounts[1] != 0)
+        if self.voice.amounts.iter().any(|&v| v > 127)
+            || (self.voice.amounts[0] != 0 && self.voice.amounts[1] != 0)
         {
             return Err("Réglage de voix incompatible dans le profil".into());
         }
-        p.add_patou_mixes();
-        p.add_patou_voice();
-        p.migrate_devices();
-        Ok(p)
+        Ok(())
+    }
+
+    fn prepared(mut self) -> Self {
+        self.add_patou_mixes();
+        self.add_patou_voice();
+        self.migrate_devices();
+        self
     }
 
     // Keep every learned assignment. Never move or duplicate an existing
@@ -426,9 +438,10 @@ mod tests {
                 d.apply(&mut p, [176, key, 127]);
                 d.apply(&mut p, [176, key, 0]);
                 let mut delta = 0.;
+                processor.prepare(&p.channels, &p.buses, &p.voice);
                 for n in 0..18000 {
                     frame[0] = [(n as f32 * 0.023).sin() * 0.15; 2];
-                    let out = processor.mix(frame, &p.channels, &p.buses, &p.voice, 48_000.);
+                    let out = processor.mix(frame);
                     if n > 1024 {
                         assert_eq!(out[0], frame[7]);
                         assert_eq!(out[1], out[5]);

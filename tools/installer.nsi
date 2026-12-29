@@ -29,13 +29,13 @@ ShowUninstDetails nevershow
 !define MUI_UNICON "RustMeeter.ico"
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TITLE "Installer RustMeeter ${VERSION}"
-!define MUI_WELCOMEPAGE_TEXT "La console sera installée pour votre compte dans ce dossier.$\r$\n$\r$\n$INSTDIR$\r$\n$\r$\nVotre profil, vos réglages et votre choix de démarrage avec Windows seront conservés. Le pilote audio SAR s’installe séparément.$\r$\n$\r$\nAvant de continuer, choisissez « Quitter RustMeeter » dans la zone de notification si le mixeur est ouvert."
+!define MUI_WELCOMEPAGE_TEXT "La console sera installée pour votre compte dans ce dossier.$\r$\n$\r$\n$INSTDIR$\r$\n$\r$\nVos profils, vos réglages et votre choix de démarrage avec Windows seront conservés. Le pilote audio SAR s’installe séparément.$\r$\n$\r$\nAvant de continuer, choisissez « Quitter RustMeeter » dans la zone de notification si le mixeur est ouvert."
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_TITLE "RustMeeter est installé"
 !define MUI_FINISHPAGE_TEXT "Ouvrez RustMeeter dans le menu Démarrer. Les options de lancement se trouvent dans Paramètres → Démarrage.$\r$\n$\r$\nLe guide et les licences sont disponibles dans le dossier du programme."
 !insertmacro MUI_PAGE_FINISH
-!define MUI_UNCONFIRMPAGE_TEXT_TOP "Supprimer RustMeeter de votre compte ? Votre session, votre profil, vos réglages et les raccourcis de démarrage personnalisés seront conservés. Pour retirer le lancement automatique, désactivez-le dans RustMeeter avant de désinstaller."
+!define MUI_UNCONFIRMPAGE_TEXT_TOP "Supprimer RustMeeter de votre compte ? Votre session, vos profils, vos réglages et les raccourcis de démarrage personnalisés seront conservés. Pour retirer le lancement automatique, désactivez-le dans RustMeeter avant de désinstaller."
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "French"
@@ -43,7 +43,7 @@ ShowUninstDetails nevershow
 Function .onInit
     SetShellVarContext current
     StrCpy $INSTDIR "${DEST}"
-    ; Session files live next to the executable. Never move an existing installation
+    ; Session files live next to the program. Never move an existing installation
     ; or accept an arbitrary destination from the registry.
     ReadRegStr $0 HKCU "${ARP}" "InstallLocation"
     ${If} $0 == "${LEGACY}"
@@ -54,6 +54,7 @@ Function .onInit
         ${AndIfNot} ${FileExists} "${DEST}\*.json"
             ${If} ${FileExists} "${LEGACY}\RustMeeter.exe"
             ${OrIf} ${FileExists} "${LEGACY}\Session.json"
+            ${OrIf} ${FileExists} "${LEGACY}\Profils.json"
             ${OrIf} ${FileExists} "${LEGACY}\Patou.json"
             ${OrIf} ${FileExists} "${LEGACY}\Preferences.json"
             ${OrIf} ${FileExists} "${LEGACY}\Disposition.json"

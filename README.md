@@ -13,7 +13,7 @@ La version de RustMeeter apparaît au bas de chaque page, à gauche du bouton **
 ## Installation
 
 1. **Choisissez le mode de fonctionnement** dans le tableau ci-dessous. Pour séparer les applications ou utiliser le micro virtuel, installez [Synchronous Audio Router 0.14.0 pour Windows x64](https://github.com/eiz/SynchronousAudioRouter/releases/tag/v0.14.0) avec le fichier `SynchronousAudioRouter-0.14.0.433-x64.msi` de l’éditeur.
-2. **Version installable**. Quittez la console avec **Quitter RustMeeter** dans la zone de notification, puis ouvrez `RustMeeter-0.2.19-windows-x64-setup.exe`. Une nouvelle installation utilise `%LOCALAPPDATA%\Programs\RustMeeter`. Une mise à jour conserve le dossier historique `Programs\Ondes` pour retrouver le profil Patou, les réglages, la session et le démarrage Windows. Ouvrez **RustMeeter** depuis le menu Démarrer. Le pilote SAR est facultatif et s’installe séparément. RustApps fournit RustPilot pour les mises à jour groupées.
+2. **Version installable**. Quittez la console avec **Quitter RustMeeter** dans la zone de notification, puis ouvrez `RustMeeter-0.2.20-windows-x64-setup.exe`. Une nouvelle installation utilise `%LOCALAPPDATA%\Programs\RustMeeter`. Une mise à jour conserve le dossier de l’installation existante pour retrouver les profils, les réglages, la session et le démarrage Windows. Ouvrez **RustMeeter** depuis le menu Démarrer. Le pilote SAR est facultatif et s’installe séparément. RustApps fournit RustPilot pour les mises à jour groupées.
 3. Baissez le volume d’écoute et libérez les périphériques que d’autres logiciels utilisent en exclusivité. Sans session enregistrée, le mix reste **En veille**. Dès qu’une session valide existe, RustMeeter démarre le mix à chaque lancement, y compris depuis le menu Démarrer. La première entrée est coupée et les effets vocaux sont désactivés à la reprise.
 
 | Mode | Matériel et logiciel | Possibilités |
@@ -163,18 +163,33 @@ Le dernier réglage non nul entre Ogre et Hélium prend la priorité. Les autres
 
 **Voyants et reconnexion.** Les 42 commandes comprennent 26 retours lumineux. **LED 26/26** confirme l’envoi des messages au port de sortie. L’affichage physique dépend du mode LED du contrôleur. Après une coupure USB, la reconnexion rétablit les voyants et conserve le mix. **Relancer le MIDI** force une nouvelle tentative. **Déconnecter** arrête les tentatives automatiques pour la session en cours.
 
-**Affichage à l’écran.** Dans **MIDI**, activez séparément **Barre de volume à l’écran** et **Notifier les envois**. Elles affichent le niveau, la coupure, les effets ou la destination avec les icônes des applications associées, même quand la console est réduite. **Aperçu** montre la barre sans modifier le son.
+Si un port du nanoKONTROL2 manque dans la liste MIDI classique de Windows, RustMeeter le recherche aussi via WinRT. L’entrée des commandes et la sortie des voyants se reconnectent séparément. Si plusieurs ports correspondent au même nom, RustMeeter attend un choix précis.
+
+**Affichage à l’écran.** Dans **MIDI**, activez séparément **Barre de volume à l’écran** et **Notifier les envois**. Les notifications indiquent le niveau, la coupure, les effets ou la destination, même quand la console est réduite. Les icônes de volume, de coupure et d’envoi suivent les applications ouvertes sur la piste, même sans lecture. Si une application se ferme ou change de piste, son icône se met à jour pendant l’affichage. **Aperçu** montre la barre sans modifier le son.
 
 ## Sauvegarde et démarrage
 
+### Conserver plusieurs profils
+
+1. Réglez le mix puis ouvrez **Profils** en haut de la console, ou utilisez **Ctrl+Maj+S**.
+2. Saisissez un nom, par exemple *Jeu* ou *Appel*, puis choisissez **Créer le profil**. Le son et le MIDI restent actifs. Les modifications suivantes sont enregistrées dans la session et la copie reste intacte.
+3. Pour retrouver ces réglages, choisissez **Charger** puis confirmez. Le mix et le MIDI s’arrêtent. Vérifiez la première entrée et les sorties, puis relancez le mix et reconnectez le MIDI si nécessaire. Pour reprendre ces réglages au prochain lancement, cliquez sur **Enregistrer** ou utilisez **Ctrl+S**.
+
+**Remplacer** met à jour le profil choisi avec le mix actuel. **Supprimer** retire uniquement la copie. Ces deux actions demandent confirmation. Le nom affiché sous **Profils** indique l’origine du mix actuel.
+
+Un profil contient les pistes, les périphériques, les niveaux, les envois, les effets et les commandes MIDI. Les intensités vocales sont conservées et les effets restent désactivés au chargement. La disposition de la console, les préférences et les affectations Windows par application restent indépendantes.
+
+### Session automatique
+
 Le programme lit d’abord `Session.json` puis `Patou.json` à côté de l’exécutable. Les changements effectués dans la console, sur le contrôleur MIDI ou via RustPilot sont enregistrés après une courte pause, même quand la fenêtre est masquée. Si vous déplacez les curseurs en continu, une sauvegarde intermédiaire a lieu toutes les cinq secondes. À la fermeture normale, les derniers réglages sont enregistrés immédiatement. **Enregistrer** permet de le faire à tout moment. L’astérisque indique une modification en attente. En cas d’échec, un message s’affiche et une nouvelle tentative est effectuée automatiquement. Si le fichier est illisible, seule une sauvegarde explicite peut le remplacer.
 
-**Patou › → Recharger le profil Patou** arrête le mix et le MIDI, puis restaure le profil de référence en mémoire. Ce chargement seul préserve votre session. Le prochain changement du mix ou un clic sur **Enregistrer** la remplacera. Les intensités des effets vocaux sont conservées. Leur activation reste temporaire.
+Dans **Profils**, **Dernière session** recharge la session enregistrée et **Profil Patou** restaure le profil de référence en mémoire. Ces chargements demandent confirmation et arrêtent le mix et le MIDI. Le prochain changement du mix ou un clic sur **Enregistrer** mettra à jour la session.
 
 | Fichier | Usage | À conserver lors d’une mise à jour |
 |---|---|---|
 | `Patou.json` | Profil de départ distribué. Les 22 commandes du fichier sont complétées en mémoire par 12 commandes MIX et 8 commandes de voix. | Garder le fichier fourni avec la nouvelle version. Sauvegarder séparément toute personnalisation. |
 | `Session.json` | Périphériques, volumes, envois, effets et préférences MIDI | Oui |
+| `Profils.json` | Copies personnelles du mix, conservées séparément de la session automatique | Oui |
 | `Disposition.json` | Ordre et dimensions de la grille | Oui |
 | `Preferences.json` | Apparence, console, niveaux, notifications, fenêtre, démarrage automatique du mix et du MIDI, ouverture et fermeture dans la zone de notification | Oui, pour retrouver vos préférences |
 | `IconesApplications.json` | Cache des applications affectées, avec chemins locaux | Facultatif |
@@ -226,6 +241,8 @@ rustpilot rustmeeter midi.get
 Si l’application est fermée, `rustpilot start rustmeeter` lance la console et peut ouvrir les flux de la session enregistrée. Vérifiez `running` et `audio_pending` dans `state`. La préférence `auto_mix` apparaît dans `prefs.get`. Si le mix reste en veille, vérifiez le plan et les niveaux avant d’utiliser `rustpilot rustmeeter audio.start confirm=true`. La commande `rustpilot rustmeeter audio.stop` arrête les flux et annule une tentative en attente.
 
 Les entrées sont numérotées de 1 à 8. Les sorties suivent l’ordre A1 à A5, puis B1 à B3. Pour couper la première entrée ou lire l’aide d’une action, utilisez respectivement `rustpilot rustmeeter mix.set input=1 mute=true` et `rustpilot help rustmeeter mix.set`. La commande `mix.batch` valide tous les changements ensemble avant leur application. Le mix est enregistré automatiquement. `rustpilot rustmeeter profile.save` force une écriture immédiate dans `Session.json`. Vérifiez les champs `dirty` et `autosave_error` de `state` avant de quitter. Les préférences, la grille et les affectations par application sont enregistrées séparément.
+
+Si le catalogue RustPilot comprend les profils personnels, `rustpilot rustmeeter profile.create name=Jeu` crée une copie du mix et `rustpilot rustmeeter profile.list` affiche les noms enregistrés. Les commandes `profile.replace name=Jeu` et `profile.delete name=Jeu` demandent `confirm=true`. La commande `profile.load profile=Jeu confirm=true` arrête le mix et le MIDI avant de charger le profil. Vérifiez la session avant de l’utiliser.
 
 Dans un client MCP, configurez le serveur en mode standard avec la commande `rustpilot mcp`. Utilisez `rustpilot_catalog` avec `{"app":"rustmeeter"}`, puis `rustmeeter_read` ou `rustmeeter_write` selon l’action. Par exemple, `{"action":"mix.levels","args":{}}` lit les niveaux et `{"action":"mix.set","args":{"input":1,"mute":true}}` coupe la première entrée. Pour le routage, récupérez l’identifiant avec `apps.list`, envoyez `apps.route` puis vérifiez la destination réelle avec `apps.list`. Une demande en attente peut nécessiter la reprise de la lecture dans l’application concernée.
 

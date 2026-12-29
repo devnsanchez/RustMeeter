@@ -238,31 +238,7 @@ impl Console {
                 self.confirm_start = false
             }
         }
-        if self.confirm_restore {
-            let close = modal(ctx, "restore", |ui| {
-                ui.heading("Profil de mixage");
-                ui.label("Tes modifications sont enregistrées automatiquement dans Session.json. Le bouton Enregistrer force la sauvegarde immédiate. Le profil Patou reste intact.");
-                ui.colored_label(palette.soft,"Les changements non enregistrés seront perdus si tu charges un autre profil. L’audio et le MIDI seront arrêtés.");
-                ui.add_space(5.);
-                for (file, title) in [
-                    ("Patou.json", "Recharger le profil Patou"),
-                    ("Session.json", "Recharger la dernière session"),
-                ] {
-                    if data_path(file).exists() && ui.button(title).clicked() {
-                        if let Err(e) = self.reload_mix(file) {
-                            self.message = e;
-                        }
-                        self.confirm_restore = false;
-                    }
-                }
-                if ui.button("Fermer").clicked() {
-                    self.confirm_restore = false
-                }
-            });
-            if close {
-                self.confirm_restore = false
-            }
-        }
+        self.profiles_dialog(ctx);
     }
 }
 
@@ -367,6 +343,9 @@ impl eframe::App for Console {
                 ctx.request_repaint_after(delay);
             }
             if was_dirty && !self.session.dirty(&self.mix) {
+                if let Some(profiles) = &mut self.profiles {
+                    profiles.session_available = true;
+                }
                 ctx.request_repaint();
             }
         }

@@ -44,22 +44,17 @@ impl Reader {
     fn period(&mut self) -> Option<Period> {
         // Windows delivers variable-sized blocks on the same SAR clock. Keep
         // a short reserve and re-prime on underrun, never repeat stale data.
-        let mut n = self.fifo.slots();
+        let n = self.fifo.slots();
         if n < FRAMES || (!self.primed && n < 3 * FRAMES) {
             self.primed = false;
             return None;
         }
         if n > 8 * FRAMES {
-            while n > 3 * FRAMES {
-                self.fifo.pop().ok()?;
-                n -= 1;
-            }
+            self.fifo.read_chunk(n - 3 * FRAMES).ok()?.commit_all();
         }
-        self.primed = true;
         let mut block = [[0; 2]; FRAMES];
-        for frame in &mut block {
-            *frame = self.fifo.pop().ok()?;
-        }
+        self.fifo.pop_entire_slice(&mut block).ok()?;
+        self.primed = true;
         Some(block)
     }
 }
@@ -90,6 +85,75 @@ pub(crate) fn read() -> (bool, Option<Period>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn backlog_is_trimmed_only_above_eight_periods_and_wraps_in_order() {
+        let (mut tx, fifo) = RingBuffer::new(16 * FRAMES);
+        let mut reader = Reader {
+            fifo,
+            primed: false,
+        };
+        let sample = |i: usize| [i as i16, -(i as i16)];
+        let expected = |start| Some(std::array::from_fn(|i| sample(start + i)));
+
+        for i in 0..8 * FRAMES {
+            tx.push(sample(i)).unwrap();
+        }
+        for i in 0..8 {
+            assert_eq!(reader.period(), expected(i * FRAMES));
+        }
+        assert_eq!(reader.period(), None);
+        for i in 8 * FRAMES..10 * FRAMES {
+            tx.push(sample(i)).unwrap();
+        }
+        assert_eq!(reader.period(), None);
+        // The last frame wraps to the beginning of the ring.
+        for i in 10 * FRAMES..=16 * FRAMES {
+            tx.push(sample(i)).unwrap();
+        }
+        for i in 13..16 {
+            assert_eq!(reader.period(), expected(i * FRAMES + 1));
+        }
+        assert_eq!(reader.period(), None);
+    }
+
+    #[test]
+    #[ignore = "Mesure locale de la file B1 sans périphérique audio"]
+    fn benchmark_private_period() {
+        use std::{hint::black_box, time::Instant};
+
+        const BATCH: u128 = 128;
+        for periods in [1, 14] {
+            let (mut tx, fifo) = RingBuffer::new(16 * FRAMES);
+            let mut reader = Reader {
+                fifo,
+                primed: false,
+            };
+            let samples = vec![[321, -123]; periods * FRAMES];
+            tx.push_entire_slice(&[[0; 2]; 2 * FRAMES]).unwrap();
+            let mut batch = || {
+                for _ in 0..BATCH {
+                    tx.push_entire_slice(black_box(&samples)).unwrap();
+                    black_box(reader.period().unwrap());
+                }
+            };
+            for _ in 0..32 {
+                batch();
+            }
+            let mut ns = [0; 600];
+            for sample in &mut ns {
+                let start = Instant::now();
+                batch();
+                *sample = start.elapsed().as_nanos() / BATCH;
+            }
+            ns.sort_unstable();
+            println!(
+                "B1 +{periods} · ns/cycle p50={} p95={} p99={} max={}",
+                ns[299], ns[569], ns[593], ns[599]
+            );
+        }
+    }
+
     #[test]
     fn private_path_is_silent_on_shortage_and_forgets_the_previous_session() {
         let mut tx = B1Writer::open().unwrap();

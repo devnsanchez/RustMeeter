@@ -610,6 +610,7 @@ mod tests {
         fs::create_dir(&dir).unwrap();
         let names = [
             "Session.json",
+            "Profils.json",
             "Patou.json",
             "Preferences.json",
             "RepliWindows.json",

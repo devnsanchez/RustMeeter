@@ -338,19 +338,19 @@ impl Engine {
             inputs: Vec::new(),
             outputs: Vec::new(),
             clock: master,
-            rate: clock.rate() as f32,
-            dsp: Processor::default(),
+            dsp: Processor::new(clock.rate() as f32),
             controls: rx,
             status: status.clone(),
             peaks: [0.0; 8],
         };
+        let mut filters = Filters::default();
         for (i, port) in capture {
-            let (writer, reader) = bridge(port.rate(), clock.rate());
+            let (writer, reader) = filters.bridge(port.rate(), clock.rate());
             streams.push(record(port, i, writer, status.clone())?);
             mixer.inputs.push((i, reader));
         }
         for &(i, port) in &render[1..] {
-            let (writer, reader) = bridge(clock.rate(), port.rate());
+            let (writer, reader) = filters.bridge(clock.rate(), port.rate());
             streams.push(playback(port, i, reader, status.clone())?);
             mixer.outputs.push((i, writer));
         }
@@ -570,7 +570,6 @@ struct Mixer {
     inputs: Vec<(usize, Reader)>,
     outputs: Vec<(usize, Producer<Stereo>)>,
     clock: usize,
-    rate: f32,
     dsp: Processor,
     controls: triple_buffer::Output<Controls>,
     status: Arc<Status>,
@@ -580,6 +579,8 @@ struct Mixer {
 impl Render for Mixer {
     fn begin(&mut self, frames: usize) {
         self.controls.update();
+        let (channels, buses, voice) = self.controls.peek_output_buffer();
+        self.dsp.prepare(channels, buses, voice);
         for (_, input) in &mut self.inputs {
             input.begin(frames);
         }
@@ -591,8 +592,7 @@ impl Render for Mixer {
         for (i, input) in &mut self.inputs {
             frame[*i] = input.next();
         }
-        let (channels, buses, voice) = self.controls.peek_output_buffer();
-        let mixed = self.dsp.mix(frame, channels, buses, voice, self.rate);
+        let mixed = self.dsp.mix(frame);
         for (peak, &[l, r]) in self.peaks.iter_mut().zip(&mixed) {
             *peak = peak.max(l.abs()).max(r.abs());
         }
@@ -614,9 +614,10 @@ impl Render for Mixer {
 const TAPS: usize = 32;
 const PHASES: usize = 256;
 
-fn filters(ratio: f64) -> Vec<[f32; TAPS]> {
+type Kernel = Arc<[[f32; TAPS]]>;
+
+fn kernel(cutoff: f64) -> Kernel {
     use std::f64::consts::PI;
-    let cutoff = if ratio <= 1.0 { 1.0 } else { 0.92 / ratio };
     (0..=PHASES)
         .map(|phase| {
             let center = (TAPS / 2) as f64 - phase as f64 / PHASES as f64;
@@ -645,33 +646,51 @@ struct Reader {
     ratio: f64,
     step: f64,
     phase: f64,
-    kernel: Vec<[f32; TAPS]>,
+    kernel: Kernel,
     history: [Stereo; TAPS * 2],
+    signal_left: usize,
     head: usize,
     tail: usize,
     running: bool,
     waiting: f64,
 }
 
-fn bridge(from: u32, to: u32) -> (Producer<Stereo>, Reader) {
-    let (writer, queue) = RingBuffer::new(from as usize / 8);
-    let ratio = f64::from(from) / f64::from(to);
-    (
-        writer,
-        Reader {
-            queue,
-            rate: f64::from(from),
-            ratio,
-            step: ratio,
-            phase: 0.0,
-            kernel: filters(ratio),
-            history: [[0.0; 2]; TAPS * 2],
-            head: 0,
-            tail: 0,
-            running: false,
-            waiting: 0.0,
-        },
-    )
+// Only needed during stream setup. Equal cutoffs share immutable coefficients,
+// never a clock, history or queue. The last reader releases the table.
+#[derive(Default)]
+struct Filters(Vec<(f64, Kernel)>);
+
+impl Filters {
+    fn bridge(&mut self, from: u32, to: u32) -> (Producer<Stereo>, Reader) {
+        let (writer, queue) = RingBuffer::new(from as usize / 8);
+        let ratio = f64::from(from) / f64::from(to);
+        let cutoff = if ratio <= 1.0 { 1.0 } else { 0.92 / ratio };
+        let kernel = match self.0.iter().find(|(key, _)| *key == cutoff) {
+            Some((_, table)) => table.clone(),
+            None => {
+                let table = kernel(cutoff);
+                self.0.push((cutoff, table.clone()));
+                table
+            }
+        };
+        (
+            writer,
+            Reader {
+                queue,
+                rate: f64::from(from),
+                ratio,
+                step: ratio,
+                phase: 0.0,
+                kernel,
+                history: [[0.0; 2]; TAPS * 2],
+                signal_left: 0,
+                head: 0,
+                tail: 0,
+                running: false,
+                waiting: 0.0,
+            },
+        )
+    }
 }
 
 impl Render for Reader {
@@ -681,8 +700,8 @@ impl Render for Reader {
         let target = (needed + self.rate * 0.010).min(self.rate * 0.090);
         let lag = (available as f64 - target) / self.rate;
         if lag > 0.035 {
-            for _ in 0..available - target as usize {
-                let _ = self.queue.pop();
+            if let Ok(stale) = self.queue.read_chunk(available - target as usize) {
+                stale.commit_all();
             }
             self.running = false;
         }
@@ -702,6 +721,7 @@ impl Render for Reader {
             self.step = self.ratio;
             self.phase = 1.0;
             self.history.fill([0.0; 2]);
+            self.signal_left = 0;
             self.tail = 0;
         } else {
             let desired = self.ratio * (1.0 + (lag * 0.1).clamp(-0.002, 0.002));
@@ -733,12 +753,22 @@ impl Render for Reader {
             self.head = (self.head + TAPS - 1) % TAPS;
             self.history[self.head] = sample;
             self.history[self.head + TAPS] = sample;
+            // Count source frames, including padding. A silent packet must
+            // never cut off a previous impulse or skip drift correction.
+            self.signal_left = if sample == [0.0; 2] {
+                self.signal_left.saturating_sub(1)
+            } else {
+                TAPS
+            };
             self.phase -= 1.0;
         }
         let phase = (self.phase * PHASES as f64 + 0.5) as usize;
         self.phase += self.step;
         if self.ratio == 1.0 && phase == 0 {
             return self.history[self.head + TAPS / 2];
+        }
+        if self.signal_left == 0 {
+            return [0.0; 2];
         }
         let mut sample = [0.0; 2];
         for (&weight, &[l, r]) in self.kernel[phase].iter().zip(&self.history[self.head..]) {
@@ -750,8 +780,79 @@ impl Render for Reader {
 }
 
 #[cfg(test)]
+#[path = "audio/bench.rs"]
+mod bench;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    fn bridge(from: u32, to: u32) -> (Producer<Stereo>, Reader) {
+        Filters::default().bridge(from, to)
+    }
+
+    #[test]
+    fn bridges_share_only_equal_filters_and_keep_independent_history() {
+        let mut filters = Filters::default();
+        let (_, mut a) = filters.bridge(48_000, 48_000);
+        let (_, b) = filters.bridge(44_100, 48_000);
+        let (_, c) = filters.bridge(96_000, 48_000);
+        let (_, d) = filters.bridge(88_200, 44_100);
+        assert!(Arc::ptr_eq(&a.kernel, &b.kernel));
+        assert!(Arc::ptr_eq(&c.kernel, &d.kernel));
+        assert!(!Arc::ptr_eq(&a.kernel, &c.kernel));
+        a.history[0] = [1.0; 2];
+        assert_eq!(b.history[0], [0.0; 2]);
+    }
+
+    #[test]
+    fn silence_keeps_the_entire_filter_tail_and_next_impulse() {
+        for rate in [44_100, 96_000] {
+            let (mut tx, mut reader) = bridge(rate, 48_000);
+            for n in 0..2048 {
+                let sample = match n {
+                    2 => [1.0, 0.0],
+                    180 => [0.0, -0.5],
+                    _ => [0.0; 2],
+                };
+                tx.push(sample).unwrap();
+            }
+            reader.begin(480);
+            let mut heard = [false; 2];
+            for _ in 0..480 {
+                let phase = (reader.phase.fract() * PHASES as f64 + 0.5) as usize;
+                let frame = reader.next();
+                let mut reference = [0.0; 2];
+                for (&w, &[l, r]) in reader.kernel[phase]
+                    .iter()
+                    .zip(&reader.history[reader.head..])
+                {
+                    reference[0] += w * l;
+                    reference[1] += w * r;
+                }
+                assert_eq!(frame, reference);
+                heard[0] |= frame[0].abs() > 0.1;
+                heard[1] |= frame[1].abs() > 0.1;
+            }
+            assert_eq!(heard, [true; 2]);
+            assert_eq!(reader.signal_left, 0);
+            assert!(reader.running);
+        }
+    }
+
+    #[test]
+    fn excessive_lag_discards_only_stale_frames() {
+        let (mut tx, mut reader) = bridge(48_000, 48_000);
+        for i in 0..3000 {
+            tx.push([i as f32; 2]).unwrap();
+        }
+        reader.begin(480);
+        assert_eq!(reader.queue.slots(), 960);
+        for _ in 0..TAPS / 2 {
+            assert_eq!(reader.next(), [0.0; 2]);
+        }
+        assert_eq!(reader.next(), [2040.0; 2]);
+    }
 
     #[test]
     fn virtual_microphone_cannot_be_fed_back_to_its_driver() {
@@ -850,16 +951,14 @@ mod tests {
         frame[2] = [0.0625, 0.125];
         frame[3] = [0.125, -0.25];
         frame[4] = [-0.0625, -0.125];
+        dsp.prepare(&channels, &buses, &Voice::default());
         for _ in 0..512 {
-            dsp.mix(frame, &channels, &buses, &Voice::default(), 48_000.);
+            dsp.mix(frame);
         }
         let mut expected = [[0.0; 2]; 8];
         expected[0] = [0.5, -0.25];
         expected[5] = [0.25, 0.125];
-        assert_eq!(
-            dsp.mix(frame, &channels, &buses, &Voice::default(), 48_000.),
-            expected
-        );
+        assert_eq!(dsp.mix(frame), expected);
     }
 
     #[cfg(target_os = "windows")]
@@ -1035,7 +1134,6 @@ mod tests {
             inputs: vec![(4, input)],
             outputs: vec![(7, send)],
             clock: 0,
-            rate: 48000.0,
             dsp: Processor::default(),
             controls: rx,
             status: status.clone(),

@@ -180,8 +180,8 @@ pub(super) fn present(hwnd: HWND, frame: &Frame, point: POINT, alpha: u8) {
     }
 }
 
-// One lookup per gesture, off both the MIDI and display threads. Never
-// substitute an icon from the previous strip when the next fader moves.
+// The Applications worker refreshes virtual strips while a notice is visible.
+// Other loopbacks retain their one-off WASAPI lookup outside the display thread.
 #[derive(Default)]
 pub(super) struct Icons {
     assigned: Option<Arc<[apps::AppIcon]>>,
@@ -190,14 +190,13 @@ pub(super) struct Icons {
 }
 
 impl Icons {
-    fn for_strip(input: Option<&str>) -> Option<Arc<[apps::AppIcon]>> {
-        assigned::icons(endpoints::identify(input?.strip_prefix(LOOPBACK)?)?)
+    fn for_strip(&self, input: Option<&str>) -> Option<Arc<[apps::AppIcon]>> {
+        let target = endpoints::identify(input?.strip_prefix(LOOPBACK)?)?;
+        assigned::icons(target, self.assigned.as_ref())
     }
 
     pub(super) fn lookup(&mut self, input: Option<&str>) -> &[apps::AppIcon] {
-        // Prefer the shared strip snapshot. Keep the existing asynchronous
-        // fallback for audio that started between two Applications scans.
-        self.assigned = Self::for_strip(input);
+        self.assigned = self.for_strip(input);
         if let Some(group) = &self.assigned {
             self.cached = None;
             return group;
@@ -227,7 +226,7 @@ impl Icons {
             return true;
         }
         // A refresh in Applications may finish during this notification.
-        let current = Self::for_strip(input);
+        let current = self.for_strip(input);
         match (&current, &self.assigned) {
             (Some(now), Some(previous)) => !Arc::ptr_eq(now, previous),
             (None, None) => false,
@@ -322,6 +321,42 @@ fn run(hwnd: HWND, pending: Pending, rx: std::sync::mpsc::Receiver<routes::Event
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app_audio::{App, Destination};
+
+    #[test]
+    fn volume_and_send_redraw_when_the_last_silent_aux_app_closes() {
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let worker = Arc::new(tx);
+        assigned::connect(&worker);
+        let aux = endpoints::AUX;
+        let input = format!("{LOOPBACK}{aux}");
+        let mut volume = Icons::default();
+        let mut send = Icons::default();
+        assigned::publish(&[App {
+            path: r"C:\Music\Player.exe".into(),
+            name: "Player".into(),
+            icon: Some(vec![1; 4096]),
+            active: false,
+            window: false,
+            waiting: false,
+            actual: String::new(),
+            outputs: vec![aux],
+            selected: Some(Destination::Ondes(aux)),
+            detail: String::new(),
+            selection: None,
+        }]);
+        for notice in [&mut volume, &mut send] {
+            assert_eq!(notice.lookup(Some(&input))[0].name, "Player");
+            assert!(!notice.poll(Some(&input)));
+        }
+        assigned::publish(&[]);
+        for notice in [&mut volume, &mut send] {
+            assert!(notice.poll(Some(&input)));
+            assert!(notice.lookup(Some(&input)).is_empty());
+            assert!(notice.pending.is_none());
+            assert!(!notice.poll(Some(&input)));
+        }
+    }
 
     #[test]
     fn six_anchors_stack_sends_inward_from_the_volume_bar() {

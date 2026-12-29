@@ -69,33 +69,35 @@ impl Default for Bus {
     }
 }
 
-#[derive(Default)]
 pub struct Processor {
     timing: Timing,
     strips: [Strip; 8],
     masters: [Master; 8],
     voice: voice::VoiceProcessor,
     voice_routes: u8,
+    amounts: [u8; 6],
 }
 
 impl Processor {
-    pub fn mix(
-        &mut self,
-        frame: [[f32; 2]; 8],
-        channels: &[Channel; 8],
-        buses: &[Bus; 8],
-        voice: &Voice,
-        rate: f32,
-    ) -> [[f32; 2]; 8] {
+    pub fn new(rate: f32) -> Self {
         let rate = if (8_000.0..=768_000.0).contains(&rate) {
             rate
         } else {
             48_000.0
         };
-        if self.timing.rate != rate {
-            self.timing = Timing::new(rate);
-            self.voice.reset();
+        Self {
+            timing: Timing::new(rate),
+            strips: Default::default(),
+            masters: Default::default(),
+            voice: voice::VoiceProcessor::new(rate),
+            voice_routes: 0,
+            amounts: [0; 6],
         }
+    }
+
+    // The control buffer changes only at a block boundary. Set targets once,
+    // but keep ramps, detectors and delay lines on the sample clock.
+    pub fn prepare(&mut self, channels: &[Channel; 8], buses: &[Bus; 8], voice: &Voice) {
         // Keep the dry path bit-identical. Never write muted speech into
         // the delay line or replay an old tail when a destination opens.
         let solo = channels.iter().any(|c| c.solo);
@@ -117,25 +119,30 @@ impl Processor {
             self.voice.reset();
             self.voice_routes = routes;
         }
+        self.amounts = voice.amounts;
+        for (strip, ctrl) in self.strips.iter_mut().zip(channels) {
+            strip.prepare(ctrl, solo);
+        }
+        for (master, ctrl) in self.masters.iter_mut().zip(buses) {
+            master.target = master.gain.fader(ctrl.gain, ctrl.mute);
+            master.mono_target = flag(ctrl.mono);
+        }
+    }
+
+    pub fn mix(&mut self, frame: [[f32; 2]; 8]) -> [[f32; 2]; 8] {
         let t = &self.timing;
         let mut sums = [[0.0; 2]; 8];
-        for (i, ((strip, ctrl), samples)) in
-            self.strips.iter_mut().zip(channels).zip(frame).enumerate()
-        {
-            let dry = strip.process(samples, ctrl, solo, t);
-            let [l, r] = if i == 0 && routes != 0 {
-                self.voice.process(dry, &voice.amounts, rate)
+        for (i, (strip, samples)) in self.strips.iter_mut().zip(frame).enumerate() {
+            let dry = strip.process(samples, t);
+            let signal = if i == 0 && self.voice_routes != 0 {
+                self.voice.process(dry, &self.amounts)
             } else {
                 dry
             };
-            for ((send, &on), sum) in strip.routes.iter_mut().zip(&ctrl.routes).zip(&mut sums) {
-                let amount = slew(send, flag(on), t.fade);
-                sum[0] += amount * l;
-                sum[1] += amount * r;
-            }
+            strip.send(signal, &mut sums, t.fade);
         }
-        for ((master, ctrl), sum) in self.masters.iter_mut().zip(buses).zip(&mut sums) {
-            *sum = master.process(*sum, ctrl, t);
+        for (master, sum) in self.masters.iter_mut().zip(&mut sums) {
+            *sum = master.process(*sum, t);
         }
         sums
     }
@@ -143,7 +150,6 @@ impl Processor {
 
 #[derive(Default)]
 struct Timing {
-    rate: f32,
     fade: f32,
     detector_decay: f32,
     attack: f32,
@@ -154,7 +160,6 @@ impl Timing {
     fn new(hz: f32) -> Self {
         let decay = |seconds: f32| (-1.0 / (hz * seconds)).exp();
         Self {
-            rate: hz,
             fade: 1.0 / (hz * 0.005),
             detector_decay: decay(0.030),
             attack: 1.0 - decay(0.003),
@@ -228,10 +233,65 @@ struct Strip {
     right: f32,
     mono: f32,
     routes: [f32; 8],
+    target: [f32; 2],
+    mono_target: f32,
+    gate_enabled: bool,
+    comp_enabled: bool,
+    route_targets: [f32; 8],
+    sends: u8,
+    fading: bool,
+    steady: bool,
 }
 
 impl Strip {
-    fn process(&mut self, samples: [f32; 2], c: &Channel, solo: bool, t: &Timing) -> [f32; 2] {
+    fn prepare(&mut self, c: &Channel, solo: bool) {
+        let db = clean(c.gate).clamp(-80.0, -10.0);
+        self.gate.amplitude(db);
+        self.gate_enabled = db > -80.0;
+        let comp = clean(c.comp).clamp(0.0, 1.0);
+        self.threshold.amplitude(-24.0 * comp);
+        self.comp_enabled = comp > 0.0;
+        let gain = self.gain.fader(c.gain, c.mute || (solo && !c.solo));
+        let pan = clean(c.pan).clamp(-1.0, 1.0);
+        self.target = [gain * (1.0 - pan.max(0.0)), gain * (1.0 + pan.min(0.0))];
+        self.mono_target = flag(c.mono);
+        // Bypass only settled controls. A disabled compressor can still be
+        // releasing, and a freshly opened gate still needs its attack ramp.
+        self.steady = !self.gate_enabled
+            && !self.comp_enabled
+            && self.gate_level == 1.0
+            && self.reduction == 0.0
+            && [self.left, self.right] == self.target
+            && self.mono == self.mono_target;
+        self.route_targets = c.routes.map(flag);
+        self.fading = self.routes != self.route_targets;
+        self.sends = 0;
+        for (i, &on) in c.routes.iter().enumerate() {
+            self.sends |= u8::from(on) << i;
+        }
+    }
+
+    fn send(&mut self, [l, r]: [f32; 2], sums: &mut [[f32; 2]; 8], step: f32) {
+        if self.fading {
+            for ((send, target), sum) in self.routes.iter_mut().zip(self.route_targets).zip(sums) {
+                let amount = slew(send, target, step);
+                sum[0] += amount * l;
+                sum[1] += amount * r;
+            }
+            self.fading = self.routes != self.route_targets;
+        } else {
+            // Once the ramp lands, every send is exactly zero or one.
+            let mut active = self.sends;
+            while active != 0 {
+                let sum = &mut sums[active.trailing_zeros() as usize];
+                sum[0] += l;
+                sum[1] += r;
+                active &= active - 1;
+            }
+        }
+    }
+
+    fn process(&mut self, samples: [f32; 2], t: &Timing) -> [f32; 2] {
         // Keep malformed input samples from contaminating the other seven strips.
         let input = samples.map(|v| clean(v).clamp(-32.0, 32.0));
         let peak = input[0].abs().max(input[1].abs());
@@ -240,11 +300,15 @@ impl Strip {
             self.peak = 0.0;
         }
 
+        // The peak detector above stays live for the next gate/comp edit.
+        if self.steady {
+            let [l, r] = mono(input, self.mono);
+            return [l * self.left, r * self.right];
+        }
+
         // Linked detector, 3 dB of hysteresis. Open in 1 ms, close in 15 ms.
-        let db = clean(c.gate).clamp(-80.0, -10.0);
-        let gate = self.gate.amplitude(db);
-        self.gate_open =
-            db <= -80.0 || self.peak >= gate * if self.gate_open { 0.708 } else { 1.0 };
+        self.gate_open = !self.gate_enabled
+            || self.peak >= self.gate.linear * if self.gate_open { 0.708 } else { 1.0 };
         let step = if self.gate_open {
             t.fade * 5.0
         } else {
@@ -253,9 +317,8 @@ impl Strip {
         let gate_level = slew(&mut self.gate_level, flag(self.gate_open), step);
 
         // 2:1 in dB above a variable threshold. Link L/R to preserve the stereo image.
-        let comp = clean(c.comp).clamp(0.0, 1.0);
-        let threshold = self.threshold.amplitude(-24.0 * comp);
-        let reduction = if comp > 0.0 && self.peak > threshold {
+        let threshold = self.threshold.linear;
+        let reduction = if self.comp_enabled && self.peak > threshold {
             1.0 - (threshold / self.peak).sqrt()
         } else {
             0.0
@@ -270,11 +333,9 @@ impl Strip {
             self.reduction = 0.0;
         }
         let level = gate_level * (1.0 - self.reduction);
-        let gain = self.gain.fader(c.gain, c.mute || (solo && !c.solo));
-        let pan = clean(c.pan).clamp(-1.0, 1.0);
-        let left = slew(&mut self.left, gain * (1.0 - pan.max(0.0)), t.fade);
-        let right = slew(&mut self.right, gain * (1.0 + pan.min(0.0)), t.fade);
-        let [l, r] = mono(input, slew(&mut self.mono, flag(c.mono), t.fade));
+        let left = slew(&mut self.left, self.target[0], t.fade);
+        let right = slew(&mut self.right, self.target[1], t.fade);
+        let [l, r] = mono(input, slew(&mut self.mono, self.mono_target, t.fade));
         [l * left * level, r * right * level]
     }
 }
@@ -282,15 +343,17 @@ impl Strip {
 #[derive(Default)]
 struct Master {
     gain: Gain,
+    target: f32,
+    mono_target: f32,
     volume: f32,
     mono: f32,
     reduction: f32,
 }
 
 impl Master {
-    fn process(&mut self, sum: [f32; 2], b: &Bus, t: &Timing) -> [f32; 2] {
-        let volume = slew(&mut self.volume, self.gain.fader(b.gain, b.mute), t.fade);
-        let [l, r] = mono(sum, slew(&mut self.mono, flag(b.mono), t.fade));
+    fn process(&mut self, sum: [f32; 2], t: &Timing) -> [f32; 2] {
+        let volume = slew(&mut self.volume, self.target, t.fade);
+        let [l, r] = mono(sum, slew(&mut self.mono, self.mono_target, t.fade));
         // Independent, stereo-linked sample peak limiter with immediate attack.
         let peak = l.abs().max(r.abs()) * volume;
         let required = if peak > 1.0 { 1.0 - peak.recip() } else { 0.0 };
@@ -307,6 +370,12 @@ impl Master {
 mod tests {
     use super::*;
 
+    impl Default for Processor {
+        fn default() -> Self {
+            Self::new(48_000.)
+        }
+    }
+
     #[derive(Default)]
     struct Rig {
         dsp: Processor,
@@ -318,13 +387,56 @@ mod tests {
 
     impl Rig {
         fn run(&mut self, n: usize) -> [[f32; 2]; 8] {
+            self.dsp.prepare(&self.strips, &self.buses, &self.voice);
             let mut out = [[0.0; 2]; 8];
             for _ in 0..n {
-                out = self
-                    .dsp
-                    .mix(self.input, &self.strips, &self.buses, &self.voice, 48_000.0);
+                out = self.dsp.mix(self.input);
             }
             out
+        }
+    }
+
+    #[test]
+    fn steady_strip_tracks_peaks_and_waits_for_compressor_release() {
+        let mut rig = Rig::default();
+        rig.buses[0].gain = 0.0;
+        rig.run(512);
+        rig.input[0] = [1.0; 2];
+        rig.run(1);
+        assert!(rig.dsp.strips[0].steady);
+        rig.input[0] = [0.001; 2];
+        rig.strips[0].gate = -30.0;
+        assert_eq!(rig.run(512)[0], [0.001; 2]);
+        rig.strips[0].gate = -80.0;
+        rig.strips[0].comp = 1.0;
+        rig.input[0] = [1.0; 2];
+        rig.run(1024);
+        rig.strips[0].comp = 0.0;
+        assert!(rig.run(1)[0][0] < 0.3);
+        assert!(!rig.dsp.strips[0].steady);
+    }
+
+    #[test]
+    fn changing_block_sizes_does_not_restart_ramps_or_effects() {
+        let mut block = Rig {
+            voice: Voice {
+                enabled: true,
+                amounts: [55, 0, 80, 15, 23, 80],
+            },
+            ..Rig::default()
+        };
+        let mut single = Processor::default();
+        block.strips[0].comp = 0.6;
+        block.input[0] = [0.52, -0.33];
+        for (i, length) in [17, 100, 480, 12_345, 3, 777, 246].into_iter().enumerate() {
+            block.strips[0].routes[5] = i % 2 == 0;
+            block.strips[0].pan = i as f32 / 10.0;
+            block.buses[5].mono = i > 2;
+            block.dsp.prepare(&block.strips, &block.buses, &block.voice);
+            for _ in 0..length {
+                single.prepare(&block.strips, &block.buses, &block.voice);
+                assert_eq!(block.dsp.mix(block.input), single.mix(block.input));
+            }
         }
     }
 

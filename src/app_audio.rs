@@ -216,6 +216,7 @@ pub fn inspect(change: Option<Change>, cached: &HashSet<String>) -> Result<Snaps
         }
     }
     assigned::refresh(&devices, &mut apps, cleared.as_deref(), policy.is_ok());
+    assigned::publish(&apps);
     Ok(Snapshot {
         available,
         apps,

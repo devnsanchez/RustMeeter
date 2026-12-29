@@ -14,6 +14,7 @@ mod dialog;
 mod grid;
 mod login;
 mod pilot;
+mod profiles;
 mod session;
 mod settings;
 mod updates;
@@ -79,6 +80,28 @@ fn midi_details(label: &str, leds: Option<(usize, usize)>, connections: u32) -> 
     status
 }
 
+fn midi_link(ui: &Ui, hit: Rect, port: &str, label: &str, color: Color32) -> bool {
+    let status = if port.trim().is_empty() {
+        label.to_owned()
+    } else {
+        format!("{label}  ·  {port}")
+    };
+    let link = ui
+        .interact(hit, ui.id().with("midi_link"), Sense::click())
+        .on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text(format!("{status}\nOuvrir les réglages MIDI"));
+    link.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &status));
+    focus(ui, &link, hit);
+    ui.painter()
+        .circle_filled(hit.left_center() + vec2(8., 0.), 3.5, color);
+    let mut job = text::LayoutJob::simple_singleline(status, FontId::proportional(13.), color);
+    job.wrap = text::TextWrapping::truncate_at_width(hit.width() - 20.);
+    let line = ui.painter().layout_job(job);
+    let pos = hit.left_center() + vec2(20., -line.size().y * 0.5);
+    ui.painter().galley(pos, line, color);
+    link.clicked()
+}
+
 pub struct Console {
     pilot: crate::rustpilot::Server,
     logo: TextureHandle,
@@ -104,7 +127,7 @@ pub struct Console {
     applications: applications::Applications,
     message: String,
     midi_found: bool,
-    confirm_restore: bool,
+    profiles: Option<profiles::Dialog>,
     confirm_start: bool,
     driver_error: Option<String>,
     name_migration: Option<Result<usize, String>>,
@@ -232,7 +255,7 @@ impl Console {
             input_levels: [0.; 8],
             output_levels: [0.; 8],
             selected: None,
-            confirm_restore: false,
+            profiles: None,
             confirm_start: false,
             driver,
             driver_error,
@@ -507,34 +530,22 @@ impl Console {
                 self.confirm_start = true
             }
         }
-        if button(
-            ui,
-            "save",
-            save,
-            if dirty {
-                "Enregistrer *"
-            } else {
-                "Enregistrer"
-            },
-            TEXT,
-            false,
-        ) {
-            match self.session.save(&self.mix) {
-                Ok(()) => {
-                    self.message = "Session enregistrée  ·  Le profil importé est intact.".into()
-                }
-                Err(e) => self.message = e,
-            }
-        }
-        if button(
-            ui,
-            "profile",
-            profile,
-            &format!("{}  ›", self.mix.name),
-            palette.soft,
-            false,
-        ) {
-            self.confirm_restore = true
+        let shortcuts = !self.other_dialog_open() && !self.updates.dialog;
+        let open = profiles::open_button(ui, profile, &self.mix.name)
+            || (shortcuts
+                && ui.input_mut(|i| i.consume_key(Modifiers::CTRL | Modifiers::SHIFT, Key::S)));
+        let save_session = button_response(
+            ui, "save", save, if dirty { "Enregistrer *" } else { "Enregistrer" }, TEXT, false,
+        )
+        .on_hover_text("Enregistrer la session maintenant (Ctrl+S). L’astérisque indique une sauvegarde en attente. Pour garder une copie, ouvre Profils.")
+        .clicked() || (shortcuts && ui.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::S)));
+        if open {
+            self.profiles = Some(profiles::Dialog::open());
+        } else if save_session {
+            self.message = match self.session.save(&self.mix) {
+                Ok(()) => "Session enregistrée.".into(),
+                Err(e) => e,
+            };
         }
         if show_status {
             let at = (tx + profile.left()) * 0.5 - 36.;
@@ -810,7 +821,7 @@ impl Console {
                 match &self.overlay {
                     Ok(overlay) => {
                         ui.checkbox(&mut p.show_midi_volume, "Barre de volume à l’écran")
-                            .on_hover_text("Affiche le volume, les coupures et les effets de voix du Korg, même quand RustMeeter est réduit. Clique sur Enregistrer pour conserver ce choix.");
+                            .on_hover_text("Affiche le volume, les coupures et les effets de voix du Korg, même quand RustMeeter est réduit. Ce choix est enregistré automatiquement.");
                         if ui.add_enabled(p.show_midi_volume, Button::new("Aperçu"))
                             .on_hover_text("Afficher la barre sans changer le son")
                             .clicked()
@@ -819,7 +830,7 @@ impl Console {
                         }
                         ui.add_space(6.);
                         ui.checkbox(&mut p.show_midi_routes, "Notifier les envois")
-                            .on_hover_text("Indique la piste et la sortie quand le Korg active ou désactive un envoi. Clique sur Enregistrer pour conserver ce choix.");
+                            .on_hover_text("Indique la piste et la sortie quand le Korg active ou désactive un envoi. Ce choix est enregistré automatiquement.");
                     }
                     Err(error) => {
                         ui.colored_label(AMBER, "Barre de volume indisponible").on_hover_text(error);
@@ -896,22 +907,9 @@ impl Console {
         let cy = r.center().y;
         let (label, color) = self.midi_status();
         let hit = box_at(16., r.top() + 4., 232., r.height() - 8.);
-        if ui
-            .interact(hit, ui.id().with("midi_link"), Sense::click())
-            .on_hover_cursor(CursorIcon::PointingHand)
-            .clicked()
-        {
+        if midi_link(ui, hit, &self.mix.midi_in, label, color) {
             self.page = Page::Midi
         }
-        ui.painter().circle_filled(pos2(24., cy), 3.5, color);
-        left(
-            ui,
-            36.,
-            cy,
-            &format!("{}   ·   {}", self.mix.midi_in, label),
-            13.,
-            color,
-        );
         let warning = self
             .link
             .as_ref()
@@ -993,15 +991,30 @@ impl Console {
             .with_min_x(hit.right() + 10.)
             .with_max_x(version.left() - 16.);
         clipped(ui, rect, &msg, 13., color);
-        if !self.message.is_empty()
-            && ui
+        if !self.message.is_empty() && self.session.error.is_none() {
+            if ui
                 .interact(rect, ui.id().with("msg"), Sense::click())
-                .on_hover_text(&msg)
+                .on_hover_cursor(CursorIcon::PointingHand)
+                .on_hover_text(format!("{msg}\nCliquer pour masquer ce message"))
                 .clicked()
-        {
-            self.message.clear()
+            {
+                self.message.clear()
+            }
+        } else if color == AMBER {
+            ui.interact(rect, ui.id().with("warning"), Sense::hover())
+                .on_hover_text(&msg);
         }
-        if button(ui, "refresh", refresh, "Actualiser", palette.soft, false) {
+        let hint = if self.page == Page::Applications {
+            "Rechercher les applications ouvertes"
+        } else if self.engine.is_some() {
+            "Arrête le mix pour actualiser les périphériques audio."
+        } else {
+            "Actualiser les périphériques audio"
+        };
+        if button_response(ui, "refresh", refresh, "Actualiser", palette.soft, false)
+            .on_hover_text(hint)
+            .clicked()
+        {
             if self.page == Page::Applications {
                 self.applications.refresh();
             } else if self.engine.is_none() {
@@ -1017,6 +1030,44 @@ impl Console {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_profile_and_port_names_stay_in_their_buttons() {
+        let ctx = Context::default();
+        settings::install(&ctx, settings::Preferences::default());
+        let top = box_at(30., 10., 90., 38.);
+        let bottom = box_at(16., 610., 232., 37.);
+        let draw = ctx.run(
+            RawInput {
+                screen_rect: Some(box_at(0., 0., 990., 655.)),
+                ..Default::default()
+            },
+            |ctx| {
+                CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+                    let name = "M".repeat(40);
+                    profiles::open_button(ui, top, &name);
+                    midi_link(ui, bottom, &name, "MIDI connecté", TEXT);
+                });
+            },
+        );
+        let mut texts = 0;
+        for item in draw.shapes {
+            if let Shape::Text(text) = item.shape {
+                texts += 1;
+                let r = if text.pos.y < 100. { top } else { bottom };
+                assert!(
+                    r.expand(1.)
+                        .contains_rect(Rect::from_min_size(text.pos, text.galley.size()))
+                );
+                if text.galley.text() == "Profils  ›" {
+                    assert!(!text.galley.elided);
+                } else {
+                    assert!(text.galley.elided);
+                }
+            }
+        }
+        assert_eq!(texts, 3);
+    }
 
     #[test]
     fn version_is_visible_without_hover_even_at_minimum_width() {

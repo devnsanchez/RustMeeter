@@ -2044,7 +2044,7 @@ dependencies = [
 
 [[package]]
 name = "rustmeeter"
-version = "0.2.19"
+version = "0.2.20"
 dependencies = [
  "cpal",
  "eframe",
