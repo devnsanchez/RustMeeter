@@ -337,3 +337,9 @@ Pour créer également l’installateur, exécutez `./tools/installer.ps1` aprè
 - [tools/import_potato.py](tools/import_potato.py) importe les commandes MIDI depuis un XML Potato. `python -X utf8 -B tools/import_potato.py --xml-only --out work/nouveau-profil.json` écrit une copie hors ligne. Sans `--xml-only`, l’outil tente aussi de lire les niveaux de l’instance active. Vérifiez les périphériques importés avant tout essai.
 - [tools/export-brand.cjs](tools/export-brand.cjs) régénère les ressources graphiques avec Node.js et `sharp` à partir de [assets/logo.svg](assets/logo.svg).
 - [L’hôte Rust](pilote/src/lib.rs) utilise le [protocole SAR 0.14](https://github.com/eiz/SynchronousAudioRouter/blob/v0.14.0/driver/docs/behavior.md). La [licence SAR](LICENCE-SAR.txt) concerne ce composant tiers. Le pilote noyau reste distribué par son éditeur.
+
+## Licence du code original
+
+Le code original de devnsanchez dans ce projet est distribué sous [licence MIT](LICENSE). Conservez la mention de droit d’auteur et le texte de la licence dans les copies et les parties substantielles du logiciel.
+
+Les bibliothèques, polices et pilotes conservent leurs propres conditions. Voir [les notices des composants tiers](LICENCES-TIERS.txt) et [la licence de SAR](LICENCE-SAR.txt). Les noms, marques, logos et éléments appartenant à des tiers ne sont pas couverts par cette autorisation.

@@ -70,7 +70,9 @@ if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $hash) { throw '
 $stage = Join-Path $work "installer-$([guid]::NewGuid().ToString('N'))"
 $payload = Join-Path $stage 'payload'
 New-Item -ItemType Directory -Path $payload -Force | Out-Null
-$allowed = @('RustMeeter.exe', 'Guide.md', 'LICENCE-SAR.txt', 'LICENCES-TIERS.txt', 'Patou.json', 'docs/console.png')
+$notices = @('LICENCE-APPLICATION.txt', 'LICENCE-SAR.txt', 'LICENCES-TIERS.txt', 'SECURITY.md', 'PRIVACY.md')
+$staticFiles = @('Patou.json', 'docs/console.png') + $notices
+$allowed = @('RustMeeter.exe', 'Guide.md') + $staticFiles
 $archive = [IO.Compression.ZipFile]::OpenRead($zip)
 try {
     if (Compare-Object -ReferenceObject $allowed -DifferenceObject @($archive.Entries.FullName) -CaseSensitive) {
@@ -84,9 +86,19 @@ $binary = Get-Item -LiteralPath (Join-Path $payload 'RustMeeter.exe')
 if ($binary.VersionInfo.ProductVersion -ne $version -or $binary.VersionInfo.ProductName -ne 'RustMeeter') {
     throw 'Le numéro de version du ZIP ne correspond pas au programme.'
 }
-foreach ($file in 'Patou.json','LICENCE-SAR.txt','LICENCES-TIERS.txt','docs/console.png') {
-    if ((Get-FileHash -LiteralPath (Join-Path $payload $file)).Hash -ne (Get-FileHash -LiteralPath (Join-Path $root $file)).Hash) {
+foreach ($file in $staticFiles) {
+    $source = if ($file -ceq 'LICENCE-APPLICATION.txt') { 'LICENSE' } else { $file }
+    if ((Get-FileHash -LiteralPath (Join-Path $payload $file)).Hash -ne (Get-FileHash -LiteralPath (Join-Path $root $source)).Hash) {
         throw "Le fichier $file ne correspond pas à la distribution de référence."
+    }
+}
+$guide = Get-Content -LiteralPath (Join-Path $payload 'Guide.md') -Raw
+$instructions = @(Get-Content -LiteralPath (Join-Path $PSScriptRoot 'installer.nsi') | ForEach-Object { $_.Trim() })
+foreach ($notice in $notices) {
+    if (!$guide.Contains("]($notice)") -or
+        $instructions -cnotcontains ('File "payload\{0}"' -f $notice) -or
+        $instructions -cnotcontains ('Delete "$INSTDIR\{0}"' -f $notice)) {
+        throw "Le guide, l’installation et la désinstallation doivent référencer $notice."
     }
 }
 

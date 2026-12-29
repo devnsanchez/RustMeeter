@@ -122,8 +122,12 @@ Section "RustMeeter"
     IfFileExists "$INSTDIR\Patou.json" +2 0
         Goto error
     File "payload\Guide.md"
+    File "payload\SECURITY.md"
+    File "payload\PRIVACY.md"
+    File "payload\LICENCE-APPLICATION.txt"
     File "payload\LICENCE-SAR.txt"
     File "payload\LICENCES-TIERS.txt"
+    IfErrors error
     SetOutPath "$INSTDIR\docs"
     File "payload\docs\console.png"
     SetOutPath "$INSTDIR"
@@ -164,6 +168,9 @@ Section "Uninstall"
     ; Only remove named program files. Leave all JSON, backups, user shortcuts,
     ; the Startup folder and any unrelated files completely untouched.
     Delete "$INSTDIR\Guide.md"
+    Delete "$INSTDIR\SECURITY.md"
+    Delete "$INSTDIR\PRIVACY.md"
+    Delete "$INSTDIR\LICENCE-APPLICATION.txt"
     Delete "$INSTDIR\LICENCE-SAR.txt"
     Delete "$INSTDIR\LICENCES-TIERS.txt"
     Delete "$INSTDIR\docs\console.png"

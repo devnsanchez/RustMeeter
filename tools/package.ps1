@@ -1,7 +1,7 @@
 #requires -Version 7.0
 # Paquet local. Aucune opération Git, installation de pilote ou ouverture de flux.
 [CmdletBinding()]
-param()
+param([string] $ReleaseDirectory)
 
 $ErrorActionPreference = 'Stop'
 Push-Location (Split-Path -Parent $PSScriptRoot)
@@ -15,7 +15,11 @@ try {
         throw 'Vérifier la version et les notices de LICENCES-TIERS.txt.'
     }
     $name = "RustMeeter-$version-windows-x64"
-    $dest = Join-Path $PWD "outputs/releases/v$version"
+    $dest = if ($ReleaseDirectory) {
+        [IO.Path]::GetFullPath($ReleaseDirectory, $PWD.Path)
+    } else {
+        Join-Path $PWD "outputs/releases/v$version"
+    }
     if (Test-Path -LiteralPath $dest) { throw "Dossier de publication déjà présent dans $dest" }
     $hostInfo = rustc -vV
     if ($hostInfo -notcontains 'host: x86_64-pc-windows-msvc') {
@@ -39,12 +43,20 @@ try {
     $stage = Join-Path $PWD "work/paquet-$([guid]::NewGuid())"
     New-Item -ItemType Directory -Path "$stage/docs" -Force | Out-Null
     Copy-Item -LiteralPath $exe.FullName -Destination "$stage/RustMeeter.exe"
-    Copy-Item -LiteralPath 'Patou.json', 'LICENCE-SAR.txt', 'LICENCES-TIERS.txt' -Destination $stage
+    Copy-Item -LiteralPath 'LICENSE' -Destination "$stage/LICENCE-APPLICATION.txt"
+    Copy-Item -LiteralPath 'Patou.json', 'LICENCE-SAR.txt', 'LICENCES-TIERS.txt', 'SECURITY.md', 'PRIVACY.md' -Destination $stage
     Copy-Item -LiteralPath 'docs/console.png' -Destination "$stage/docs"
     $guide = (Get-Content README.md -Raw) -split '(?m)^## Compilation\s*$', 2
     if ($guide.Count -ne 2) { throw 'Section utilisateur du README introuvable.' }
     $intro = $guide[0] -replace '(?m)^\[\*\*Télécharger la version Windows.*$', "Guide Windows x64 · $version"
-    Set-Content -LiteralPath "$stage/Guide.md" -Value $intro.TrimEnd() -Encoding utf8NoBOM
+    $licenseGuide = @'
+## Licences
+
+La [licence MIT](LICENCE-APPLICATION.txt) couvre le code original de devnsanchez dans RustMeeter.
+Les bibliothèques, polices, pilotes, marques, logos et autres éléments de tiers restent soumis à leurs propres conditions.
+Consultez les [notices des composants tiers](LICENCES-TIERS.txt) et la [licence SAR](LICENCE-SAR.txt).
+'@
+    Set-Content -LiteralPath "$stage/Guide.md" -Value @($intro.TrimEnd(), '', $licenseGuide) -Encoding utf8NoBOM
 
     New-Item -ItemType Directory -Path $dest | Out-Null
     $zip = Join-Path $dest "$name.zip"
