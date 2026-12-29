@@ -11,6 +11,7 @@ mod applications;
 mod controls;
 mod desktop;
 mod dialog;
+mod first_mix;
 mod grid;
 mod login;
 mod pilot;
@@ -135,6 +136,7 @@ pub struct Console {
     next_refresh: Instant,
     refresh_until: Instant,
     physical_only: bool,
+    guide: first_mix::Guide,
     login: login::Login,
 }
 
@@ -264,11 +266,21 @@ impl Console {
             next_refresh: Instant::now() + Duration::from_secs(1),
             refresh_until: Instant::now() + Duration::from_secs(11),
             physical_only: false,
+            guide: first_mix::Guide::default(),
             login,
         };
         console.configure_tray(ctx, hidden);
         console.refresh();
         console.session.loaded(&console.mix, false);
+        if source == login::Source::Initial
+            && !autostart
+            && !hidden
+            && !cfg!(feature = "screenshots")
+            && matches!(data_path("Preferences.json").try_exists(), Ok(false))
+        {
+            console.page = Page::Driver;
+            console.guide.visible = true;
+        }
         #[cfg(feature = "screenshots")]
         if let Ok(screen) = std::env::var("ONDES_TEST_PAGE") {
             console.page = match screen.as_str() {
@@ -580,18 +592,49 @@ impl Console {
         rule(ui, r.left(), r.right(), r.bottom());
     }
 
-    fn driver(&self, ui: &mut Ui, r: Rect) {
+    fn driver(&mut self, ui: &mut Ui, r: Rect) {
         let palette = settings::colors(ui);
         let inventory = &self.devices.inventory;
         let x = r.left();
         let top = r.top();
-        left(ui, x, top + 26., "Périphériques RustMeeter", 23., TEXT);
+        left(
+            ui,
+            x,
+            top + 26.,
+            if self.guide.visible {
+                "Premier mix"
+            } else {
+                "Périphériques RustMeeter"
+            },
+            23.,
+            TEXT,
+        );
+        if button(
+            ui,
+            "first_mix",
+            box_at(r.right() - 182., top + 9., 182., 34.),
+            if self.guide.visible {
+                "Voir les périphériques"
+            } else {
+                "Premier mix et retour"
+            },
+            palette.primary,
+            self.guide.visible,
+        ) {
+            self.guide.visible = !self.guide.visible;
+        }
+        if self.guide.visible {
+            self.guide_body(ui, r.with_min_y(top + 57.));
+            return;
+        }
         let info = if self.engine.is_some() {
             "État relevé au démarrage du mix"
         } else {
             "Détection Windows  ·  Mixage en veille"
         };
-        right(ui, r.right(), top + 26., info, 14., palette.soft);
+        if r.width() > 855. {
+            right(ui, r.right() - 202., top + 26., info, 14., palette.soft);
+        }
         let head = top + 60.;
         let count = endpoints::NAMES.len() as f32;
         let h = ((r.height() - 204.) / count).clamp(36., 76.);

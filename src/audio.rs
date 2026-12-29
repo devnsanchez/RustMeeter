@@ -389,6 +389,10 @@ impl Engine {
         (self.labels[8 + 5].as_deref() == Some(SEND)).then(|| self.status.send_blocks.load(Relaxed))
     }
 
+    pub fn opened_inputs(&self) -> [bool; 8] {
+        std::array::from_fn(|i| self.labels[i].is_some())
+    }
+
     pub fn error(&self) -> Option<String> {
         let id = self.status.failed.load(Relaxed).checked_sub(1)?;
         let name = self.labels.get(id)?.as_deref()?;

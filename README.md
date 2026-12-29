@@ -1,5 +1,7 @@
 # RustMeeter
 
+> Bêta ciblée en préparation. Les essais sur poste réel restent à valider. La version du code peut différer des installateurs publiés. Vérifiez la signature de l’éditeur avant installation. [Sécurité](SECURITY.md) · [Données personnelles](PRIVACY.md)
+
 **Console de mixage stéréo pour Windows x64, écrite en Rust.** Réglez séparément le son du jeu, du navigateur et d’un appel. Envoyez chaque piste au casque, aux enceintes ou vers un micro virtuel, à la souris ou avec un Korg nanoKONTROL2.
 
 [**Télécharger la version Windows**](https://github.com/devnsanchez/RustMeeter/releases/latest) · [Installation](#installation) · [Routage](#routage) · [MIDI et voix](#midi-et-voix) · [Dépannage](#dépannage) · [Compilation](#compilation) · [Guide des agents](AGENTS.md)
@@ -13,7 +15,7 @@ La version de RustMeeter apparaît au bas de chaque page, à gauche du bouton **
 ## Installation
 
 1. **Choisissez le mode de fonctionnement** dans le tableau ci-dessous. Pour séparer les applications ou utiliser le micro virtuel, installez [Synchronous Audio Router 0.14.0 pour Windows x64](https://github.com/eiz/SynchronousAudioRouter/releases/tag/v0.14.0) avec le fichier `SynchronousAudioRouter-0.14.0.433-x64.msi` de l’éditeur.
-2. **Version installable**. Quittez la console avec **Quitter RustMeeter** dans la zone de notification, puis ouvrez `RustMeeter-0.2.21-windows-x64-setup.exe`. Une nouvelle installation utilise `%LOCALAPPDATA%\Programs\RustMeeter`. Une mise à jour conserve le dossier de l’installation existante pour retrouver les profils, les réglages, la session et le démarrage Windows. Ouvrez **RustMeeter** depuis le menu Démarrer. Le pilote SAR est facultatif et s’installe séparément. RustApps fournit RustPilot pour les mises à jour groupées.
+2. **Version installable**. Quittez la console avec **Quitter RustMeeter** dans la zone de notification, puis ouvrez `RustMeeter-0.2.22-windows-x64-setup.exe`. Une nouvelle installation utilise `%LOCALAPPDATA%\Programs\RustMeeter`. Une mise à jour conserve le dossier de l’installation existante pour retrouver les profils, les réglages, la session et le démarrage Windows. Ouvrez **RustMeeter** depuis le menu Démarrer. Le pilote SAR est facultatif et s’installe séparément. RustApps fournit RustPilot pour les mises à jour groupées.
 3. Baissez le volume d’écoute et libérez les périphériques que d’autres logiciels utilisent en exclusivité. Sans session enregistrée, le mix reste **En veille**. Dès qu’une session valide existe, RustMeeter démarre le mix à chaque lancement, y compris depuis le menu Démarrer. La première entrée est coupée et les effets vocaux sont désactivés à la reprise.
 
 | Mode | Matériel et logiciel | Possibilités |
@@ -21,6 +23,14 @@ La version de RustMeeter apparaît au bas de chaque page, à gauche du bouton **
 | Mix complet | Pilote SAR x64, au moins une sortie d’écoute pour entendre le mix | Six groupes d’applications, sources physiques, micro virtuel et effets |
 | Mix physique seul | Une entrée et une sortie physiques, pilote absent ou incomplet | Mix des sources physiques. Les affectations RustMeeter restent enregistrées et inactives. |
 | Commandes MIDI | Korg nanoKONTROL2 facultatif | Volumes, coupures, envois et effets. La souris suffit pour utiliser la console. |
+
+### Premier mix et confidentialité
+
+Dans **Pilote → Premier mix et retour**, vérifiez les périphériques détectés et les trajets audio avant de démarrer. Sur une installation neuve sans session ni préférences, cette aide s’ouvre au premier lancement manuel. Si le pilote manque, le guide fournit le lien vers la version x64 de l’éditeur. Il ne lance aucune installation.
+
+Les **entrées ouvertes** sont les sources que le moteur a ouvertes pour le mix. Les **envois autorisés vers Micro B1** tiennent compte de la sortie Send B1, des routes, du mode Solo, des coupures et des niveaux. Cette indication ne mesure pas ce que reçoit votre correspondant. Vérifiez le microphone choisi dans le logiciel d’appel. Avant le démarrage, l’aperçu indique ce que les réglages actuels permettront.
+
+Avant de modifier vos choix Windows, utilisez **Sauvegarder les choix actuels** dans le guide. La sauvegarde refuse de remplacer un fichier existant et demande que les six rôles utilisent des périphériques extérieurs à RustMeeter. Pour revenir à ces choix, arrêtez le mix puis choisissez **Préparer la restauration**. Vérifiez les rôles affichés et confirmez. Les rôles déjà repris par un autre périphérique sont conservés. Une modification des choix pendant la préparation annule la demande. Les affectations par application et la grille restent indépendantes.
 
 RustMeeter fonctionne sans Voicemeeter et sans station audio. Les huit périphériques virtuels utilisent le préfixe **RustMeeter**. Leurs identifiants restent inchangés. Les anciens noms sont reconnus dans les profils et les routages existants. L’installateur ne contient aucun pilote et ne crée aucun raccourci de démarrage.
 
@@ -197,6 +207,7 @@ Dans **Profils**, **Dernière session** recharge la session enregistrée et **Pr
 | `IconesApplications.json` | Cache des applications affectées, avec chemins locaux | Facultatif |
 | `RoutagesEnAttente.json` | Affectations à appliquer au premier son | Seulement pour reprendre ces demandes sur le même PC |
 | `RepliWindows.json` | Liste locale facultative des anciens périphériques reconnus au démarrage | Sur le même PC uniquement, absent de l’archive |
+| `AudioAvantRustMeeter.json` | Six identifiants privés de périphériques par défaut sauvegardés sur demande | Sur le même PC uniquement, ne pas partager |
 
 **Mise à jour.** Si vous changez de dossier, désactivez d’abord le démarrage avec Windows dans l’ancienne installation. Choisissez **Quitter RustMeeter**, conservez l’ancien dossier et extrayez la nouvelle version dans un autre dossier. Recopiez les fichiers choisis ci-dessus. Vérifiez le mix manuellement avant de réactiver le démarrage avec Windows. Les noms de périphériques peuvent varier selon le PC et le port USB.
 
@@ -210,7 +221,7 @@ Dans **Profils**, **Dernière session** recharge la session enregistrée et **Pr
 - À l’ouverture de session Windows, RustMeeter vérifie deux fois que les périphériques sont disponibles avant d’ouvrir les flux. Pendant les deux premières minutes du démarrage automatique, il relance le mix si un flux se coupe, si le pilote s’arrête ou si l’horloge de Send B1 reste bloquée cinq secondes. Un arrêt volontaire annule ces tentatives. Le mix peut démarrer avant la connexion du contrôleur. Une session invalide suspend le démarrage automatique.
 - Avec `--autostart`, le programme peut remplacer des périphériques par défaut Windows reconnus comme anciens (Voicemeeter VAIO, Send B1 ou identifiants explicitement configurés) par MASTER pour la lecture, EXTRA pour les communications et Micro B1 pour la capture. Il n’impose pas ces choix en continu.
 
-Le bouton **Arrêter le mix** conserve les périphériques virtuels et rend le micro virtuel silencieux. **Quitter RustMeeter** retire les périphériques RustMeeter. Pour revenir au fonctionnement antérieur, rétablissez les préférences **Par défaut** dans **Applications**, puis vos anciens périphériques de lecture, d’enregistrement et de communication dans Windows.
+Le bouton **Arrêter le mix** conserve les périphériques virtuels et rend le micro virtuel silencieux. **Quitter RustMeeter** retire les périphériques RustMeeter. Pour revenir au fonctionnement antérieur, rétablissez les préférences **Par défaut** dans **Applications**, puis utilisez **Pilote → Premier mix et retour** avant de quitter. Sans sauvegarde, sélectionnez vos anciens périphériques de lecture, d’enregistrement et de communication dans Windows.
 
 ## Dépannage
 
@@ -243,6 +254,8 @@ rustpilot rustmeeter midi.get
 Si l’application est fermée, `rustpilot start rustmeeter` lance la console et peut ouvrir les flux de la session enregistrée. Vérifiez `running` et `audio_pending` dans `state`. La préférence `auto_mix` apparaît dans `prefs.get`. Si le mix reste en veille, vérifiez le plan et les niveaux avant d’utiliser `rustpilot rustmeeter audio.start confirm=true`. La commande `rustpilot rustmeeter audio.stop` arrête les flux et annule une tentative en attente.
 
 Les entrées sont numérotées de 1 à 8. Les sorties suivent l’ordre A1 à A5, puis B1 à B3. Pour couper la première entrée ou lire l’aide d’une action, utilisez respectivement `rustpilot rustmeeter mix.set input=1 mute=true` et `rustpilot help rustmeeter mix.set`. La commande `mix.batch` valide tous les changements ensemble avant leur application. Le mix est enregistré automatiquement. `rustpilot rustmeeter profile.save` force une écriture immédiate dans `Session.json`. Vérifiez les champs `dirty` et `autosave_error` de `state` avant de quitter. Les préférences, la grille et les affectations par application sont enregistrées séparément.
+
+Depuis la 0.2.22, `state` expose deux tableaux de huit booléens par ordre de piste. `opened_inputs` décrit les entrées ouvertes et `b1_routes_enabled` indique les trajets autorisés vers le micro virtuel. Ils restent à faux en veille.
 
 Si le catalogue RustPilot comprend les profils personnels, `rustpilot rustmeeter profile.create name=Jeu` crée une copie du mix et `rustpilot rustmeeter profile.list` affiche les noms enregistrés. Les commandes `profile.replace name=Jeu` et `profile.delete name=Jeu` demandent `confirm=true`. La commande `profile.load profile=Jeu confirm=true` arrête le mix et le MIDI avant de charger le profil. Vérifiez la session avant de l’utiliser.
 

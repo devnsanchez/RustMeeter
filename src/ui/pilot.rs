@@ -326,8 +326,10 @@ fn bind_midi(p: &mut Profile, args: &Value) -> Reply {
 }
 impl Console {
     fn pilot_state(&self) -> Value {
+        let (opened, sending) = self.opened_and_sending();
         json!({
             "profile":self.mix.name, "dirty":self.session.dirty(&self.mix),
+            "opened_inputs":opened, "b1_routes_enabled":sending,
             "updates":{
                 "status":self.updates.status(),
                 "latest":self.updates.latest,

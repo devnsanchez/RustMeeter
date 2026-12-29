@@ -121,11 +121,20 @@ fn apply(
     devices: &[Endpoint],
     previous: &Defaults,
 ) -> Result<(), String> {
+    let before = defaults(policy)?;
+    let desired = plan(devices, &before, previous)?;
+    switch(policy, &before, &desired)
+}
+
+fn defaults(policy: &impl Policy) -> Result<Defaults, String> {
     let mut before = Defaults::default();
     for (i, id) in before.iter_mut().enumerate() {
         *id = policy.get(i)?;
     }
-    let desired = plan(devices, &before, previous)?;
+    Ok(before)
+}
+
+fn switch(policy: &mut impl Policy, before: &Defaults, desired: &Defaults) -> Result<(), String> {
     let mut attempted = [false; 6];
     let ours = |i: usize, id: &str, attempted: &[bool; 6]| {
         (0..6).any(|j| i / 3 == j / 3 && attempted[j] && desired[j].eq_ignore_ascii_case(id))
@@ -325,6 +334,108 @@ pub fn restore_ondes_defaults() -> Result<(), String> {
     with_audio(|api, devices| apply(api, devices, &local_fallbacks()?))
 }
 
+const PRIVATE_BACKUP: &str = "AudioAvantRustMeeter.json";
+
+fn endpoint<'a>(devices: &'a [Endpoint], i: usize, id: &str) -> Result<&'a Endpoint, String> {
+    devices
+        .iter()
+        .find(|e| e.capture == (i >= 3) && e.id.eq_ignore_ascii_case(id))
+        .ok_or_else(|| "Un périphérique audio est absent. Rebranche-le puis réessaie.".into())
+}
+
+fn write_backup(path: &std::path::Path, original: &Defaults) -> Result<(), String> {
+    use std::{fs::File, io::Write};
+    let bytes = serde_json::to_vec(original).map_err(|e| e.to_string())?;
+    let mut file = File::create_new(path).map_err(|err| {
+        if err.kind() == std::io::ErrorKind::AlreadyExists {
+            "Une sauvegarde existe déjà. Elle est conservée.".to_owned()
+        } else {
+            "Impossible de créer la sauvegarde des périphériques Windows.".into()
+        }
+    })?;
+    if file
+        .write_all(&bytes)
+        .and_then(|_| file.sync_all())
+        .is_err()
+    {
+        drop(file);
+        let _ = std::fs::remove_file(path);
+        return Err("Écriture de la sauvegarde interrompue.".into());
+    }
+    Ok(())
+}
+
+pub fn save_first_defaults() -> Result<(), String> {
+    with_audio(|api, devices| {
+        let original = defaults(api)?;
+        for (i, id) in original.iter().enumerate() {
+            if endpoint(devices, i, id)?.virtual_bus().is_some() {
+                return Err(
+                    "Choisis tes périphériques habituels dans Windows avant de les sauvegarder."
+                        .into(),
+                );
+            }
+        }
+        write_backup(&crate::profile::data_path(PRIVATE_BACKUP), &original)
+    })
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Restore {
+    before: Defaults,
+    desired: Defaults,
+    pub changes: Vec<String>,
+}
+
+fn prepare(devices: &[Endpoint], before: Defaults, original: &Defaults) -> Result<Restore, String> {
+    let mut desired = before.clone();
+    let mut changes = vec![];
+    let roles = [
+        "Lecture · console",
+        "Lecture · multimédia",
+        "Lecture · appels",
+        "Micro · console",
+        "Micro · multimédia",
+        "Micro · appels",
+    ];
+    for (i, now) in before.iter().enumerate() {
+        let current = endpoint(devices, i, now)?;
+        // A later selection belonging to another app or device wins.
+        if current.virtual_bus().is_none() {
+            continue;
+        }
+        let target = endpoint(devices, i, &original[i])?;
+        if target.virtual_bus().is_some() {
+            return Err("Sauvegarde incompatible. Vérifie les choix Windows.".into());
+        }
+        desired[i].clone_from(&target.id);
+        changes.push(format!("{} → {}", roles[i], target.name));
+    }
+    Ok(Restore {
+        before,
+        desired,
+        changes,
+    })
+}
+fn preview(api: &impl Policy, devices: &[Endpoint]) -> Result<Restore, String> {
+    let bytes = std::fs::read(crate::profile::data_path(PRIVATE_BACKUP))
+        .map_err(|_| "Aucune sauvegarde lisible. Vérifie les périphériques dans Windows.")?;
+    let original =
+        serde_json::from_slice(&bytes).map_err(|_| "Sauvegarde de périphériques invalide.")?;
+    prepare(devices, defaults(api)?, &original)
+}
+pub fn preview_restore() -> Result<Restore, String> {
+    with_audio(|api, devices| preview(api, devices))
+}
+pub fn confirm_restore(review: Restore) -> Result<(), String> {
+    with_audio(|api, devices| {
+        if preview(api, devices)? != review {
+            return Err("Les périphériques ont changé. Recommence la vérification.".into());
+        }
+        switch(api, &review.before, &review.desired)
+    })
+}
+
 // Windows keeps the description chosen when a given SAR ID first appeared.
 // Migrate only the original factory description of our own endpoint. Never
 // rewrite a custom name, move a default role, or remove/recreate an endpoint.
@@ -435,6 +546,45 @@ mod tests {
         assert_eq!(mock.writes, [0, 2]);
         assert_eq!(mock.ids[0], format!("id-{MASTER}"));
         assert_eq!(mock.ids[2], format!("id-{EXTRA}"));
+    }
+
+    #[test]
+    fn preview_preserves_manual_changes_and_validates_every_target() {
+        let (devices, mut mock) = setup();
+        let original = mock.ids.clone();
+        mock.ids = WANTED.map(|name| format!("id-{name}"));
+        mock.ids[1] = "casque".into();
+        let plan = prepare(&devices, mock.ids.clone(), &original).unwrap();
+        assert_eq!(plan.changes.len(), 5);
+        assert!(mock.writes.is_empty());
+        let mut bad = original.clone();
+        bad[2] = OLD_RECORD.into();
+        assert!(prepare(&devices, mock.ids.clone(), &bad).is_err());
+        bad[2] = format!("id-{SEND}");
+        assert!(prepare(&devices, mock.ids.clone(), &bad).is_err());
+        mock.link_roles = true;
+        switch(&mut mock, &plan.before, &plan.desired).unwrap();
+        assert_eq!(mock.ids[1], "casque");
+        assert_eq!(mock.ids[5], OLD_CALLS);
+    }
+    #[test]
+    fn first_backup_is_never_replaced() {
+        let path = std::env::temp_dir().join(format!(
+            "rustmeeter-first-{}-{}.json",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let original = FALLBACK.map(str::to_owned);
+        write_backup(&path, &original).unwrap();
+        assert!(write_backup(&path, &Defaults::default()).is_err());
+        assert_eq!(
+            serde_json::from_slice::<Defaults>(&std::fs::read(&path).unwrap()).unwrap(),
+            original
+        );
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[derive(Default)]

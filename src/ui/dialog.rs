@@ -207,6 +207,9 @@ impl Console {
                 }
                 ui.label("Les entrées sélectionnées seront ouvertes, y compris les micros coupés. Commence à faible volume et évite de renvoyer un micro vers des enceintes proches.");
                 let plan = self.devices.plan(&self.mix.inputs, &self.mix.outputs);
+                if let Ok(p) = &plan {
+                    self.before_mix(ui, p);
+                }
                 match &plan {
                     Err(e) => {
                         ui.colored_label(AMBER, e);

@@ -1,4 +1,4 @@
-RustMeeter 0.2.21  ·  Crédits et licences des composants tiers
+RustMeeter 0.2.22  ·  Crédits et licences des composants tiers
 ====================================================================
 
 Cette liste couvre les 161 paquets externes résolus par Cargo pour Windows
