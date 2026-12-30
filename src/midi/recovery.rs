@@ -1,6 +1,11 @@
 //! Own both MIDI handles on the MIDI thread. Neither enumeration nor a USB
 //! reset waits for an egui repaint or holds the controls lock during I/O.
-use super::{Decoder, Event, State, korg, matches_port, watch::Watch, winrt};
+use super::{
+    Decoder, Event, State, korg, matches_port,
+    relay::{KORG, Relay},
+    watch::Watch,
+    winrt,
+};
 use midir::{
     MidiIO, MidiInput, MidiInputConnection, MidiInputPort, MidiOutput, MidiOutputConnection,
     MidiOutputPort,
@@ -10,7 +15,10 @@ use std::sync::{
     mpsc::{Receiver, RecvTimeoutError, SyncSender},
 };
 use std::time::{Duration, Instant};
-use windows::core::HSTRING;
+use windows::{
+    Win32::Foundation::ERROR_TIMEOUT,
+    core::{HRESULT, HSTRING},
+};
 
 const TICK: Duration = Duration::from_millis(150);
 const SETTLE: Duration = Duration::from_millis(850);
@@ -25,8 +33,18 @@ trait Hardware {
     fn input(&self) -> Result<Self::Input, String>;
     fn output(&self) -> Result<Self::Output, String>;
     fn listen(&self, port: &Self::Input, epoch: u64) -> Result<Self::Listener, String>;
-    fn connect(&self, port: &Self::Output) -> Result<Self::Sender, String>;
-    fn send(sender: &mut Self::Sender, bytes: &[u8; 3]) -> bool;
+    fn alive(_listener: &Self::Listener) -> bool {
+        true
+    }
+    fn isolated(_listener: &Self::Listener) -> bool {
+        false
+    }
+    fn connect(
+        &self,
+        port: &Self::Output,
+        listener: &mut Self::Listener,
+    ) -> Result<Self::Sender, String>;
+    fn send(listener: &mut Self::Listener, sender: &mut Self::Sender, bytes: &[u8; 3]) -> bool;
 }
 
 struct WinMidi {
@@ -40,6 +58,16 @@ struct WinMidi {
 enum Backend<M, R> {
     WinMm(M),
     WinRt(R),
+}
+
+enum LinkPort<M, R, I> {
+    WinMm(M),
+    WinRt(R),
+    Isolated(I),
+}
+
+fn can_isolate(name: &str, error: HRESULT) -> bool {
+    name.trim().eq_ignore_ascii_case(KORG) && error == HRESULT::from_win32(ERROR_TIMEOUT.0)
 }
 
 fn unique<T>(
@@ -102,8 +130,8 @@ impl WinMidi {
 impl Hardware for WinMidi {
     type Input = Backend<MidiInputPort, HSTRING>;
     type Output = Backend<MidiOutputPort, HSTRING>;
-    type Listener = Backend<MidiInputConnection<()>, winrt::Listener>;
-    type Sender = Backend<MidiOutputConnection, winrt::Output>;
+    type Listener = LinkPort<MidiInputConnection<()>, winrt::Listener, Relay>;
+    type Sender = LinkPort<MidiOutputConnection, winrt::Output, ()>;
 
     fn input(&self) -> Result<Self::Input, String> {
         self.port(
@@ -128,9 +156,18 @@ impl Hardware for WinMidi {
         let port = match port {
             Backend::WinMm(port) => port,
             Backend::WinRt(id) => {
-                return winrt::Listener::open(id, tx, epoch)
-                    .map(Backend::WinRt)
-                    .map_err(|e| format!("Entrée {} indisponible · {e}", self.input));
+                return match winrt::Listener::open(id, tx, epoch) {
+                    Ok(listener) => Ok(LinkPort::WinRt(listener)),
+                    Err(e) if can_isolate(&self.input, e.code()) => Relay::open(
+                        self.events.clone(),
+                        epoch,
+                    )
+                    .map(LinkPort::Isolated)
+                    .map_err(|_| {
+                        "Délai MIDI dépassé. Le Korg ne répond pas non plus en accès séparé.".into()
+                    }),
+                    Err(e) => Err(format!("Entrée {} indisponible · {e}", self.input)),
+                };
             }
         };
         MidiInput::new("RustMeeter")
@@ -145,27 +182,51 @@ impl Hardware for WinMidi {
                 },
                 (),
             )
-            .map(Backend::WinMm)
+            .map(LinkPort::WinMm)
             .map_err(|_| format!("Port {} occupé ou indisponible.", self.input))
     }
 
-    fn connect(&self, port: &Self::Output) -> Result<Self::Sender, String> {
+    fn alive(listener: &Self::Listener) -> bool {
+        !matches!(listener, LinkPort::Isolated(relay) if !relay.alive())
+    }
+
+    fn isolated(listener: &Self::Listener) -> bool {
+        matches!(listener, LinkPort::Isolated(_))
+    }
+
+    fn connect(
+        &self,
+        port: &Self::Output,
+        listener: &mut Self::Listener,
+    ) -> Result<Self::Sender, String> {
+        if self.output.trim().eq_ignore_ascii_case(KORG)
+            && let LinkPort::Isolated(relay) = listener
+        {
+            return relay
+                .connect_output()
+                .map(|()| LinkPort::Isolated(()))
+                .map_err(|_| "Port de sortie du Korg indisponible.".into());
+        }
         match port {
             Backend::WinMm(port) => MidiOutput::new("RustMeeter")
                 .map_err(|e| e.to_string())?
                 .connect(port, "RustMeeter")
-                .map(Backend::WinMm)
+                .map(LinkPort::WinMm)
                 .map_err(|e| e.to_string()),
             Backend::WinRt(id) => winrt::Output::open(id)
-                .map(Backend::WinRt)
+                .map(LinkPort::WinRt)
                 .map_err(|e| e.to_string()),
         }
     }
 
-    fn send(sender: &mut Self::Sender, bytes: &[u8; 3]) -> bool {
+    fn send(listener: &mut Self::Listener, sender: &mut Self::Sender, bytes: &[u8; 3]) -> bool {
         match sender {
-            Backend::WinMm(out) => out.send(bytes).is_ok(),
-            Backend::WinRt(out) => out.send(bytes).is_ok(),
+            LinkPort::WinMm(out) => out.send(bytes).is_ok(),
+            LinkPort::WinRt(out) => out.send(bytes).is_ok(),
+            LinkPort::Isolated(()) => match listener {
+                LinkPort::Isolated(relay) => relay.send(*bytes),
+                _ => false,
+            },
         }
     }
 }
@@ -209,6 +270,7 @@ impl<H: Hardware> Session<H> {
         {
             let mut state = self.shared.lock().unwrap();
             state.connected = false;
+            state.isolated = false;
             state.last.clear();
             state.warning = warning;
             state.led_count = 0;
@@ -238,20 +300,29 @@ impl<H: Hardware> Session<H> {
                 return;
             }
         };
-        if self.input.as_ref().is_some_and(|(old, _)| old != &pin) {
+        if self
+            .input
+            .as_ref()
+            .is_some_and(|(old, listener)| old != &pin || !H::alive(listener))
+        {
             self.reset(String::new());
         }
         if self.input.is_none() {
             match self.hardware.listen(&pin, self.epoch) {
                 Ok(listener) => {
+                    let isolated = H::isolated(&listener);
                     self.input = Some((pin, listener));
                     let mut state = self.shared.lock().unwrap();
                     state.connected = true;
+                    state.isolated = isolated;
                     state.connections = state.connections.saturating_add(1);
                     state.warning.clear();
                 }
                 Err(e) => {
                     self.reset(format!("Reconnexion automatique · {e}"));
+                    // A timed-out open may already have consumed RETRY. Leave
+                    // Windows time to release the cancelled port before retrying.
+                    self.next = now.max(Instant::now()) + RETRY;
                     return;
                 }
             }
@@ -275,7 +346,8 @@ impl<H: Hardware> Session<H> {
         }
         self.output = None;
         self.sent.clear();
-        let connection = self.hardware.connect(&pout)?;
+        let (_, listener) = self.input.as_mut().ok_or("Entrée MIDI absente")?;
+        let connection = self.hardware.connect(&pout, listener)?;
         self.output = Some((pout, connection));
         Ok(())
     }
@@ -292,13 +364,16 @@ impl<H: Hardware> Session<H> {
         let Some((_, sender)) = self.output.as_mut() else {
             return false;
         };
+        let Some((_, listener)) = self.input.as_mut() else {
+            return false;
+        };
         let current: Vec<_> = {
             let state = self.shared.lock().unwrap();
             let p = &state.profile;
             p.bindings.iter().filter_map(|b| b.led(p)).collect()
         };
         for (i, bytes) in current.iter().enumerate() {
-            if self.sent.get(i) != Some(bytes) && !H::send(sender, bytes) {
+            if self.sent.get(i) != Some(bytes) && !H::send(listener, sender, bytes) {
                 self.led_error("Reconnexion automatique des voyants…".into());
                 return false;
             }

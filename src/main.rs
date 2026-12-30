@@ -19,6 +19,10 @@ const APP_VERSION: &str = concat!("RustMeeter ", env!("CARGO_PKG_VERSION"));
 
 fn main() -> eframe::Result<()> {
     let args: Vec<_> = std::env::args_os().collect();
+    // The isolated MIDI port must never start another mixer or touch a profile.
+    if args.get(1).is_some_and(|arg| arg == midi::relay::RELAY_ARG) {
+        std::process::exit(i32::from(midi::relay::serve().is_err()));
+    }
     if let Some(code) = updates::install::run_helper(&args) {
         std::process::exit(code);
     }

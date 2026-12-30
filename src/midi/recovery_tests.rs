@@ -3,6 +3,16 @@ use crate::{midi::Binding, profile::Profile};
 use std::cell::Cell;
 
 #[test]
+fn only_the_default_korg_can_use_isolation_after_a_windows_timeout() {
+    let timeout = HRESULT::from_win32(0x5b4);
+    assert!(can_isolate(" nanoKONTROL2 ", timeout));
+    assert!(!can_isolate("nanoKONTROL2 3", timeout));
+    assert!(!can_isolate("2- nanoKONTROL2", timeout));
+    assert!(!can_isolate("Synth", timeout));
+    assert!(!can_isolate("nanoKONTROL2", HRESULT::from_win32(5)));
+}
+
+#[test]
 fn missing_korg_uses_only_a_unique_matching_windows_endpoint() {
     let name = "nanoKONTROL2";
     let windows = || vec![("2- nanoKONTROL2".to_owned(), HSTRING::from("in"))];
@@ -87,10 +97,13 @@ impl Hardware for Fake {
         self.opens.set(self.opens.get() + 1);
         Ok(epoch)
     }
-    fn connect(&self, _: &u8) -> Result<Self::Sender, String> {
+    fn alive(listener: &u64) -> bool {
+        *listener != u64::MAX
+    }
+    fn connect(&self, _: &u8, _: &mut Self::Listener) -> Result<Self::Sender, String> {
         Ok((self.sends.clone(), self.broken.clone()))
     }
-    fn send(sender: &mut Self::Sender, bytes: &[u8; 3]) -> bool {
+    fn send(_: &mut Self::Listener, sender: &mut Self::Sender, bytes: &[u8; 3]) -> bool {
         if sender.1.load(std::sync::atomic::Ordering::Relaxed) {
             return false;
         }
@@ -181,6 +194,22 @@ fn stale_button_and_fader_events_are_ignored_and_next_press_works() {
     );
     s.message(s.input.unwrap().1, [176, 48, 127]);
     assert!(s.shared.lock().unwrap().profile.channels[0].mute);
+}
+
+#[test]
+fn dead_relay_with_the_same_port_id_reopens_and_refreshes_leds_once() {
+    let (now, mut s) = setup(true);
+    let saved = s.shared.lock().unwrap().profile.clone();
+    let old = s.epoch;
+    s.input.as_mut().unwrap().1 = u64::MAX;
+    s.tick(now + CHECK, 0);
+    s.message(old, [176, 48, 127]);
+    s.tick(now + CHECK * 2, 0);
+    let state = s.shared.lock().unwrap();
+    assert_eq!(state.profile, saved);
+    assert!(state.connected);
+    assert_eq!(state.connections, 2);
+    assert_eq!(s.hardware.sends.lock().unwrap().len(), 4);
 }
 
 #[test]

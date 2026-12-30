@@ -14,11 +14,15 @@ RustMeeter est une **console de mixage pour Windows x64**. Baissez le son du jeu
 
 Pour séparer les applications ou créer un micro virtuel, il faut le pilote **Synchronous Audio Router**. Vous pouvez mixer des entrées physiques sans ce pilote. Le contrôleur MIDI Korg nanoKONTROL2 est facultatif.
 
-> **[Version stable 1.0.0 pour Windows x64](https://github.com/devnsanchez/RustMeeter/releases/tag/v1.0.0)** · Installateur non signé. Dans RustApps 1.2.15, choisissez **Installer** ou **Mettre à jour**. Pour une installation manuelle, vérifiez le SHA-256 indiqué sur la page de téléchargement. En cas d’alerte, arrêtez l’installation et gardez les protections Windows actives.
+> **[Dernière version stable pour Windows x64](https://github.com/devnsanchez/RustMeeter/releases/latest)** · Installateur non signé. Mettez RustApps à jour avant de choisir **Installer** ou **Mettre à jour**. Pour une installation manuelle, vérifiez le SHA-256 indiqué sur la page de téléchargement. En cas d’alerte, arrêtez l’installation et gardez les protections Windows actives.
 >
-> Les [essais sur Windows Server 2025 x64](https://github.com/devnsanchez/RustMeeter/actions/runs/52739060736) ont validé l’installation neuve et la mise à niveau depuis la 0.2.21 avec données fictives. Les essais sur console Korg et les sorties audio restent à réaliser. [Sécurité](SECURITY.md) · [Données personnelles](PRIVACY.md)
+> Les [essais d’installation sur Windows Server 2025 x64](https://github.com/devnsanchez/RustMeeter/actions/workflows/qualifier-v1.yml) utilisent des données fictives. Le fonctionnement des voyants et des sorties audio dépend du matériel. [Sécurité](SECURITY.md) · [Données personnelles](PRIVACY.md)
 
 La version de RustMeeter apparaît au bas de chaque page, à gauche du bouton **Actualiser**. Quand la console est masquée, survolez son icône dans la zone de notification Windows pour lire la version en cours.
+
+### Reconnexion du Korg dans la version 1.0.1
+
+Si le nanoKONTROL2 reste en attente au démarrage malgré sa présence dans Windows, RustMeeter tente de rouvrir le port dans un processus séparé. Le mix continue, avec les mêmes volumes et le même état du micro. Le processus MIDI se ferme avec la connexion.
 
 ### Nouveautés de la version 1.0.0
 
@@ -29,7 +33,7 @@ La page **Voix** distingue la veille, une sortie fermée et un envoi autorisé. 
 ## Installation
 
 1. **Choisissez le mode de fonctionnement** dans le tableau ci-dessous. Pour séparer les applications ou utiliser le micro virtuel, installez [Synchronous Audio Router 0.14.0 pour Windows x64](https://github.com/eiz/SynchronousAudioRouter/releases/tag/v0.14.0) avec le fichier `SynchronousAudioRouter-0.14.0.433-x64.msi` de l’éditeur.
-2. **Installez RustMeeter**. Si la console est ouverte, attendez la fin du mix et choisissez **Quitter RustMeeter** dans la zone de notification. Ouvrez ensuite `RustMeeter-1.0.0-windows-x64-setup.exe`. Une nouvelle installation utilise `%LOCALAPPDATA%\Programs\RustMeeter`. Une mise à jour conserve le dossier de l’installation existante pour retrouver les profils, les réglages, la session et le démarrage Windows. Ouvrez **RustMeeter** depuis le menu Démarrer. Le pilote SAR est facultatif et s’installe séparément. RustApps fournit RustPilot pour les mises à jour groupées.
+2. **Installez RustMeeter**. Si la console est ouverte, attendez la fin du mix et choisissez **Quitter RustMeeter** dans la zone de notification. Ouvrez ensuite `RustMeeter-1.0.1-windows-x64-setup.exe`. Une nouvelle installation utilise `%LOCALAPPDATA%\Programs\RustMeeter`. Une mise à jour conserve le dossier de l’installation existante pour retrouver les profils, les réglages, la session et le démarrage Windows. Ouvrez **RustMeeter** depuis le menu Démarrer. Le pilote SAR est facultatif et s’installe séparément. RustApps fournit RustPilot pour les mises à jour groupées.
 3. Baissez le volume d’écoute et libérez les périphériques que d’autres logiciels utilisent en exclusivité. Sans session enregistrée, le mix reste **En veille**. Dès qu’une session valide existe, RustMeeter démarre le mix à chaque lancement, y compris depuis le menu Démarrer. La première entrée est coupée et les effets vocaux sont désactivés à la reprise.
 
 | Mode | Matériel et logiciel | Possibilités |
@@ -190,6 +194,8 @@ Le dernier réglage non nul entre Ogre et Hélium prend la priorité. Les autres
 **Voyants et reconnexion.** Les 42 commandes comprennent 26 retours lumineux. **LED 26/26** confirme l’envoi des messages au port de sortie. L’affichage physique dépend du mode LED du contrôleur. Après une coupure USB, la reconnexion rétablit les voyants et conserve le mix. **Relancer le MIDI** force une nouvelle tentative. **Déconnecter** arrête les tentatives automatiques pour la session en cours.
 
 Si un port du nanoKONTROL2 manque dans la liste MIDI classique de Windows, RustMeeter le recherche aussi via WinRT. L’entrée des commandes et la sortie des voyants se reconnectent séparément. Si plusieurs ports correspondent au même nom, RustMeeter attend un choix précis.
+
+En cas de délai dépassé à l’ouverture de l’entrée WinRT (`0x800705B4`), la connexion de secours recherche de nouveau le nanoKONTROL2 dans Windows. Elle respecte les choix de port numéroté. Dans RustPilot, `midi.get` indique `isolated: true` lorsque ce relais est actif. Une seule console gère le son.
 
 **Affichage à l’écran.** Dans **MIDI**, activez séparément **Barre de volume à l’écran** et **Notifier les envois**. Les notifications indiquent le niveau, la coupure, les effets ou la destination, même quand la console est réduite. Les icônes de volume, de coupure et d’envoi suivent les applications ouvertes sur la piste, même sans lecture. Si une application se ferme ou change de piste, son icône se met à jour pendant l’affichage. **Aperçu** montre la barre sans modifier le son.
 

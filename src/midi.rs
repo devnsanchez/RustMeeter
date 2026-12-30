@@ -12,6 +12,8 @@ use std::sync::{
 mod korg;
 #[path = "midi/recovery.rs"]
 mod recovery;
+#[path = "midi/relay.rs"]
+pub(crate) mod relay;
 #[path = "midi/watch.rs"]
 mod watch;
 #[path = "midi/winrt.rs"]
@@ -185,6 +187,7 @@ pub struct Link {
     pub last: String,
     pub warning: String,
     pub connected: bool,
+    pub isolated: bool,
     pub connections: u32,
     pub led_count: usize,
 }
@@ -204,6 +207,7 @@ struct State {
     last: String,
     warning: String,
     connected: bool,
+    isolated: bool,
     connections: u32,
     led_count: usize,
 }
@@ -218,6 +222,7 @@ impl State {
             last: String::new(),
             warning: String::new(),
             connected: false,
+            isolated: false,
             connections: 0,
             led_count: 0,
         }
@@ -415,6 +420,7 @@ impl Link {
             last: String::new(),
             warning: String::new(),
             connected: false,
+            isolated: false,
             connections: 0,
             led_count: 0,
         })
@@ -435,6 +441,7 @@ impl Link {
         self.last.clone_from(&state.last);
         self.warning.clone_from(&state.warning);
         self.connected = state.connected;
+        self.isolated = state.isolated;
         self.connections = state.connections;
         self.led_count = state.led_count;
     }

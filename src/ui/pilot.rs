@@ -363,6 +363,7 @@ impl Console {
             "show_midi_volume":p.show_midi_volume,"show_midi_routes":p.show_midi_routes,
             "bindings":p.bindings,"requested":link.is_some(), "pending":self.login.midi_pending(),
             "connected":link.is_some_and(|l| l.connected),"last":link.map(|l| &l.last),
+            "isolated":link.is_some_and(|l| l.isolated),
             "warning":link.map(|l| &l.warning), "led_count":link.map(|l| l.led_count),
             "connections":link.map(|l| l.connections)
         })

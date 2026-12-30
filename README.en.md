@@ -20,6 +20,8 @@ RustMeeter is a Windows x64 audio mixer. Adjust the game and voice chat separate
 
 Physical inputs work without an extra driver. Splitting applications or creating a virtual microphone requires Synchronous Audio Router. A Korg nanoKONTROL2 is optional. Actual audio routing and MIDI reconnect behaviour need testing on each setup.
 
+With version 1.0.1, if opening the nanoKONTROL2 input times out in Windows, RustMeeter retries in a separate MIDI process. The mixer keeps its current levels, routing and microphone state. Disconnecting MIDI closes the helper.
+
 ## Give feedback without installing
 
 On the [sample console](docs/console.png), how would you check whether music reaches the virtual microphone? [Share your answer in RustApps Discussions](https://github.com/devnsanchez/RustApps/discussions) and mention **RustMeeter**. English and French are both welcome.
