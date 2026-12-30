@@ -1,16 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
      width="398" height="64" viewBox="0 0 398 64" role="img" aria-label="RustMeeter">
   <defs>
-    <linearGradient id="signal" x2="0.82" y2="1">
-      <stop stop-color="#98ffe0"/>
-      <stop offset=".5" stop-color="#60e7bf"/>
-      <stop offset="1" stop-color="#27cbb9"/>
-    </linearGradient>
-    <g id="mark" fill="url(#signal)">
-      <rect y="22" width="9" height="20" rx="4.5"/>
-      <rect x="14" y="11" width="10" height="42" rx="5"/>
-      <path fill-rule="evenodd" d="M29 7a7 7 0 0 1 7-7h17C67 0 76 8.5 76 21c0 9-4.9 16-13 19l14 20q2.6 4-2.2 4H64q-2.4 0-3.8-2L47 42h-4v15a7 7 0 0 1-14 0ZM43 13v16h10c5.8 0 9-3 9-8s-3.2-8-9-8Z"/>
-    </g>
+    <g id="mark" transform="translate(6 0)"><defs><linearGradient id="rustmeeter-0" x1=".2" y1="0" x2=".7" y2="1"><stop stop-color="#11ABB6"/><stop offset="1" stop-color="#1179A6"/></linearGradient><linearGradient id="rustmeeter-1" x1=".2" y1="0" x2=".7" y2="1"><stop stop-color="#51DBE9"/><stop offset="1" stop-color="#11ABB6"/></linearGradient><linearGradient id="rustmeeter-2" x1=".2" y1="0" x2=".7" y2="1"><stop stop-color="#51DBE9"/><stop offset="1" stop-color="#11ABB6"/></linearGradient></defs>
+<path fill="url(#rustmeeter-0)" fill-rule="evenodd" d="M2 28a4 4 0 0 1 8 0v9a4 4 0 0 1-8 0ZM54 26a4 4 0 0 1 8 0v12a4 4 0 0 1-8 0Z"/>
+<path fill="url(#rustmeeter-1)" fill-rule="evenodd" d="M15 12a4 4 0 0 1 8 0v39a4 4 0 0 1-8 0ZM41 17a4 4 0 0 1 8 0v30a4 4 0 0 1-8 0Z"/>
+<path fill="url(#rustmeeter-2)" fill-rule="evenodd" d="M28 7a4 4 0 0 1 8 0v50a4 4 0 0 1-8 0Z"/>
+</g>
     <path id="e" fill-rule="evenodd" d="M28.5 39.6H7.7q1.2 5.7 7.7 5.7 4.5 0 7.4-3.2l4.6 4.3q-4.4 5.4-12.4 5.4C6.1 51.8 0 45.7 0 36.9S6.2 22 14.6 22c8.9 0 15.3 7 13.9 17.6ZM7.6 34h13.5c-.6-3.6-3-5.8-6.6-5.8-3.7 0-6 2.2-6.9 5.8Z"/>
     <path id="t" d="M4.6 15.4h7.8v7.4h7v6.7h-7v11.2q0 3.8 3.9 3.8 1.5 0 3.1-.6v6.8q-2.2.9-5.4.9-9.4 0-9.4-9.8V29.5H0v-6.7h4.6Z"/>
   </defs>
@@ -21,7 +16,7 @@
     <path d="m163 47.4 3.4-5.4q4.7 3.5 9.5 3.5 4.1 0 4.1-2.4c0-4.5-15.7-1.6-15.7-12.1 0-5.4 4.6-9 11.1-9q6.4 0 11.2 3.3l-3.1 5.6q-4.2-2.8-8.3-2.8-3.6 0-3.6 2.3c0 4.4 15.9 1.8 15.9 12.1 0 6.1-5.1 9.3-11.8 9.3q-7.2 0-12.7-4.4Z"/>
     <use xlink:href="#t" x="189.5"/>
   </g>
-  <g fill="#60e7bf">
+  <g fill="#51dbe9">
     <path d="M215 51V13h9l11.5 18.3L247 13h8.8v38h-8V25.8l-11.7 18.1h-1.4L223 25.8V51Z"/>
     <use xlink:href="#e" x="261"/>
     <use xlink:href="#e" x="293"/>

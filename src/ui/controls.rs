@@ -481,6 +481,7 @@ fn fader(ui: &mut Ui, r: Rect, id: impl Hash, gain: &mut f32, hue: Color32, vert
         };
         *gain = volume_at((d - radius) / len);
     }
+    resp.widget_info(|| WidgetInfo::slider(ui.is_enabled(), f64::from(*gain), "Volume en dB"));
     let fraction = volume_pos(*gain);
     let v = len * fraction;
     let x = r.center().x;
@@ -664,23 +665,70 @@ pub(super) enum ChannelAction {
     Applications(&'static str, String),
 }
 
+#[derive(Default)]
+pub(super) struct Connections<'a> {
+    pub inputs: &'a [String],
+    pub opened: Option<([bool; 8], [bool; 8])>,
+}
+
+fn activity(ui: &Ui, r: Rect, hue: Color32) {
+    let mid = r.center();
+    for (x, height) in [(-4., 7.), (0., 14.), (4., 10.)] {
+        fill(
+            ui,
+            Rect::from_center_size(mid + vec2(x, 0.), vec2(2., height)),
+            1,
+            hue,
+        );
+    }
+}
+
+fn route_block(
+    ports: &Connections<'_>,
+    i: usize,
+    j: usize,
+    configured: bool,
+    input_enabled: bool,
+    output_enabled: bool,
+) -> Option<&'static str> {
+    if !configured {
+        Some("Choisir une sortie")
+    } else if let Some((inputs, outputs)) = &ports.opened {
+        if !inputs[i] {
+            Some("Entrée non ouverte")
+        } else if !outputs[j] {
+            Some("Sortie non ouverte")
+        } else if !input_enabled {
+            Some("Entrée coupée ou hors solo")
+        } else if !output_enabled {
+            Some("Sortie coupée")
+        } else {
+            None
+        }
+    } else {
+        Some("Mix en veille")
+    }
+}
+
 pub(super) fn channel(
     ui: &mut Ui,
     r: Rect,
     i: usize,
     p: &mut Profile,
     peak: f32,
-    available: &[String],
+    ports: &Connections<'_>,
     applications: &super::applications::Applications,
 ) -> Option<ChannelAction> {
     let palette = colors(ui);
+    let solo = p.channels.iter().any(|c| c.solo);
     let ch = &mut p.channels[i];
     let x = r.left();
     let w = r.width();
     let top = r.top();
     let bottom = r.bottom();
     let active = p.inputs[i].is_some();
-    let linked = active && available.contains(p.inputs[i].as_ref().unwrap());
+    let linked = active && ports.inputs.contains(p.inputs[i].as_ref().unwrap());
+    let signal = peak > 0.001 && ports.opened.as_ref().is_some_and(|(inputs, _)| inputs[i]);
     let hue = if !active {
         palette.soft
     } else if p.inputs[i]
@@ -719,8 +767,23 @@ pub(super) fn channel(
     }
     focus(ui, &choose, rtop);
     let number = box_at(x + 10., title_y - 10., 23., 21.);
-    fill(ui, number, 5, hue.gamma_multiply(0.13));
-    center(ui, number, &format!("{:02}", i + 1), 12., hue);
+    fill(
+        ui,
+        number,
+        5,
+        if signal {
+            hue
+        } else {
+            hue.gamma_multiply(0.13)
+        },
+    );
+    center(
+        ui,
+        number,
+        &format!("{:02}", i + 1),
+        12.,
+        if signal { palette.dark } else { hue },
+    );
     let title = box_at(x + 36., title_y - 14., w - 54., 28.);
     clipped(
         ui,
@@ -729,7 +792,22 @@ pub(super) fn channel(
         if narrow { 13. } else { 15. },
         if active { TEXT } else { palette.soft },
     );
-    right(ui, r.right() - 10., title_y, "›", 19., palette.soft);
+    if signal {
+        activity(ui, box_at(r.right() - 19., title_y - 9., 16., 18.), hue);
+    } else {
+        right(ui, r.right() - 10., title_y, "›", 19., palette.soft);
+    }
+    choose.widget_info(|| {
+        WidgetInfo::labeled(
+            WidgetType::Button,
+            ui.is_enabled(),
+            format!(
+                "Réglages · {}{}",
+                p.labels[i],
+                if signal { " · Signal en entrée" } else { "" }
+            ),
+        )
+    });
     let mut action = choose.clicked().then_some(ChannelAction::Settings);
     if let Some(icons) = icons {
         let row = box_at(x + 4., split, w - 8., top + size.header() - split - 1.);
@@ -737,16 +815,44 @@ pub(super) fn channel(
             action = Some(clicked);
         }
     } else {
+        let mut detail = device(&p.inputs[i], false);
+        let mut ink = if active && !linked {
+            AMBER
+        } else {
+            palette.soft
+        };
+        // Keep a distinct device name visible. If the two names coincide,
+        // use the spare line to explain what the saved sends currently do.
+        if active
+            && detail == p.labels[i]
+            && let Some((inputs, outputs)) = &ports.opened
+        {
+            detail.clear();
+            if !inputs[i] {
+                detail.push_str("Entrée non ouverte");
+                ink = AMBER;
+            } else if ch.mute || ch.gain <= -60. || (solo && !ch.solo) {
+                detail.push_str("Son coupé");
+                ink = RED;
+            } else {
+                for (j, name) in BUS.iter().enumerate() {
+                    if ch.routes[j] && outputs[j] && !p.buses[j].mute && p.buses[j].gain > -60. {
+                        detail.push_str(if detail.is_empty() { "→ " } else { " · " });
+                        detail.push_str(name);
+                    }
+                }
+                if detail.is_empty() {
+                    detail.push_str("Aucune sortie");
+                    ink = AMBER;
+                }
+            }
+        }
         clipped(
             ui,
             box_at(x + 2., top + if short { 21. } else { 33. }, w - 4., 24.),
-            &device(&p.inputs[i], false),
+            &detail,
             if narrow { 11. } else { 13. },
-            if active && !linked {
-                AMBER
-            } else {
-                palette.soft
-            },
+            ink,
         );
     }
     let buttons_y = bottom - if short { 96. } else { 110. };
@@ -800,14 +906,56 @@ pub(super) fn channel(
             step - 3.,
             25.,
         );
-        if button(
+        let output = &p.outputs[j];
+        let bus = p.buses[j];
+        let blocked = route_block(
+            ports,
+            i,
+            j,
+            output.is_some(),
+            !ch.mute && ch.gain > -60. && (!solo || ch.solo),
+            !bus.mute && bus.gain > -60.,
+        );
+        let paused = on && blocked.is_some() && ports.opened.is_some();
+        let route = button_response(
             ui,
             ("route", i, j),
             rt,
             name,
-            if on { c } else { palette.soft },
-            on,
-        ) {
+            if paused {
+                AMBER
+            } else if on {
+                c
+            } else {
+                palette.soft
+            },
+            on && !paused,
+        );
+        if paused {
+            ui.painter()
+                .rect_stroke(rt, 6, Stroke::new(1_f32, AMBER), StrokeKind::Inside);
+        }
+        let state = if !on {
+            "Envoi désactivé"
+        } else {
+            blocked.unwrap_or("Envoi autorisé")
+        };
+        let description = || {
+            format!(
+                "{} → {name} · {}\n{state}",
+                p.labels[i],
+                device(output, true)
+            )
+        };
+        route.widget_info(|| {
+            WidgetInfo::selected(WidgetType::Checkbox, ui.is_enabled(), on, description())
+        });
+        if route
+            .on_hover_ui(|ui| {
+                ui.label(description());
+            })
+            .clicked()
+        {
             ch.routes[j] ^= true;
         }
     }
@@ -846,6 +994,14 @@ pub(super) fn bus_row(
         fill(ui, header, 6, palette.button)
     }
     focus(ui, &hit, header);
+    if connected && peak > 0.001 {
+        fill(
+            ui,
+            box_at(header.left() - 3., header.center().y - 7., 2., 14.),
+            1,
+            hue,
+        );
+    }
     left(
         ui,
         header.left() + 6.,
@@ -956,6 +1112,9 @@ pub fn master(
     focus(ui, &hit, hit.rect);
     let short = size == StripSize::Compact;
     let title_y = y + if short { 14. } else { 18. };
+    if active && peak > 0.001 {
+        fill(ui, box_at(x + 2., title_y - 7., 2., 14.), 1, hue);
+    }
     if size == StripSize::BusOnly {
         left(ui, x + 11., title_y, BUS[i], 16., hue);
     } else {
@@ -1145,8 +1304,16 @@ mod tests {
                 },
                 |ctx| {
                     CentralPanel::default().show(ctx, |ui| {
-                        selected.0 =
-                            channel(ui, input, 0, p, 0., &[], &Default::default()).is_some();
+                        selected.0 = channel(
+                            ui,
+                            input,
+                            0,
+                            p,
+                            0.,
+                            &Connections::default(),
+                            &Default::default(),
+                        )
+                        .is_some();
                         selected.1 = master(ui, output, 0, p, 0., &[]);
                     });
                 },
@@ -1262,6 +1429,35 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_send_does_not_imply_an_open_audio_path() {
+        let mut ports = Connections::default();
+        assert_eq!(
+            route_block(&ports, 0, 5, true, true, true),
+            Some("Mix en veille")
+        );
+        let mut outputs = [true; 8];
+        outputs[5] = false;
+        ports.opened = Some(([true; 8], outputs));
+        assert_eq!(
+            route_block(&ports, 0, 5, true, true, true),
+            Some("Sortie non ouverte")
+        );
+        assert_eq!(
+            route_block(&ports, 1, 0, false, true, true),
+            Some("Choisir une sortie")
+        );
+        assert_eq!(
+            route_block(&ports, 1, 0, true, false, true),
+            Some("Entrée coupée ou hors solo")
+        );
+        assert_eq!(
+            route_block(&ports, 1, 0, true, true, false),
+            Some("Sortie coupée")
+        );
+        assert_eq!(route_block(&ports, 1, 0, true, true, true), None);
+    }
+
+    #[test]
     fn narrow_strip_keeps_every_send_label_legible() {
         let ctx = Context::default();
         let mut p = Profile::default();
@@ -1273,7 +1469,7 @@ mod tests {
                     0,
                     &mut p,
                     0.,
-                    &[],
+                    &Connections::default(),
                     &Default::default(),
                 );
             });

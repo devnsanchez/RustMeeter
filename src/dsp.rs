@@ -279,8 +279,10 @@ impl Strip {
                 sum[1] += amount * r;
             }
             self.fading = self.routes != self.route_targets;
-        } else {
+        } else if l != 0. || r != 0. {
             // Once the ramp lands, every send is exactly zero or one.
+            // Silence cannot change any sum. Keep moving ramps above even
+            // during silence so the next sample sees the correct gains.
             let mut active = self.sends;
             while active != 0 {
                 let sum = &mut sums[active.trailing_zeros() as usize];
@@ -548,6 +550,22 @@ mod tests {
         let [l, r] = rig.run(2048)[0];
         assert!((l - 0.25118864).abs() < 1e-4);
         assert!((r + l / 4.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn silent_blocks_advance_send_ramps_before_signal_returns() {
+        let mut strip = Strip::default();
+        let mut sums = [[0.25, -0.5]; 8];
+        let channel = Channel::default();
+        strip.prepare(&channel, false);
+        for _ in 0..4 {
+            strip.send([0., 0.], &mut sums, 0.25);
+        }
+        assert!(!strip.fading);
+        assert_eq!(sums, [[0.25, -0.5]; 8]);
+        strip.send([0., 0.25], &mut sums, 0.25);
+        assert_eq!(sums[0], [0.25, -0.25]);
+        assert_eq!(sums[1..], [[0.25, -0.5]; 7]);
     }
 
     #[test]

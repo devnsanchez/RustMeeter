@@ -288,6 +288,8 @@ impl eframe::App for Console {
                 .or_else(|| stalled.then(|| "RustMeeter Send B1 ne répond plus.".into()))
             {
                 self.engine = None;
+                self.input_levels = [0.; 8];
+                self.output_levels = [0.; 8];
                 if self.login.interrupted(now) {
                     self.message.clear();
                     ctx.request_repaint_after(Duration::from_secs(1));

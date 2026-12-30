@@ -1,10 +1,9 @@
 //! Named copies are independent of the live session. A name is never a path.
-use super::{Profile, data_path};
+use super::{MAX_LIBRARY, Profile, data_path, read_bounded, save_json};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
-    fs,
-    io::{ErrorKind, Write},
+    io::ErrorKind,
     path::{Path, PathBuf},
 };
 
@@ -42,7 +41,7 @@ fn checked_name(name: &str) -> Result<&str, String> {
 
 impl Library {
     pub fn read(path: &Path) -> Result<Self, String> {
-        let data = match fs::read(path) {
+        let data = match read_bounded(path, MAX_LIBRARY) {
             Ok(data) => data,
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Self::default()),
             Err(e) => return Err(format!("Lecture des profils impossible · {e}")),
@@ -117,23 +116,10 @@ impl Library {
                 next.profiles.remove(i);
             }
         }
-        next.write(path)
+        save_json(path, &next, MAX_LIBRARY)
             .map_err(|e| format!("Profils non enregistrés · {e}"))?;
         *self = next;
         Ok(())
-    }
-
-    fn write(&self, path: &Path) -> std::io::Result<()> {
-        let bytes = serde_json::to_vec_pretty(self)?;
-        let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
-        let mut file = fs::File::create_new(&tmp)?;
-        let result = file.write_all(&bytes).and_then(|_| file.sync_all());
-        drop(file);
-        result
-            .and_then(|_| fs::rename(&tmp, path))
-            .inspect_err(|_| {
-                let _ = fs::remove_file(&tmp);
-            })
     }
 }
 

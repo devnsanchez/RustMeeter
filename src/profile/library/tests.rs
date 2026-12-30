@@ -1,4 +1,5 @@
 use super::*;
+use std::fs;
 
 fn with_library(case: &str, test: impl FnOnce(&Path)) {
     let dir = std::env::temp_dir().join(format!("rm-profiles-{case}-{}", std::process::id()));

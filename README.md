@@ -1,6 +1,6 @@
 # RustMeeter
 
-> Bêta ciblée en préparation. Les essais sur poste réel restent à valider. La version du code peut différer des installateurs publiés. Vérifiez la signature de l’éditeur avant installation. [Sécurité](SECURITY.md) · [Données personnelles](PRIVACY.md)
+> Version candidate 1.0.0. Les essais matériels sur poste réel, les vérifications de mise à niveau et la diffusion de la 1.0 restent en attente. Vérifiez la version et la signature de l’éditeur avant installation. [Sécurité](SECURITY.md) · [Données personnelles](PRIVACY.md)
 
 **Console de mixage stéréo pour Windows x64, écrite en Rust.** Réglez séparément le son du jeu, du navigateur et d’un appel. Envoyez chaque piste au casque, aux enceintes ou vers un micro virtuel, à la souris ou avec un Korg nanoKONTROL2.
 
@@ -12,10 +12,16 @@
 
 La version de RustMeeter apparaît au bas de chaque page, à gauche du bouton **Actualiser**. Quand la console est masquée, survolez son icône dans la zone de notification Windows pour lire la version en cours.
 
+### Nouveautés de la version candidate
+
+Sur la console, les trois traits près du nom de la piste indiquent un signal en entrée, même si le son est coupé. Pendant le mix, un contour ambre désigne un envoi enregistré mais indisponible. Survolez la destination pour en connaître la raison. Une sortie absente reste à zéro. Le niveau d’un bus ne confirme pas le volume entendu à distance.
+
+La page **Voix** distingue la veille, une sortie fermée et un envoi autorisé. Les indications MIDI suivent les commandes réellement associées au profil. RustMeeter vérifie le mix et écrit la nouvelle session sur disque avant de remplacer la précédente. Les limites de taille sont de 4 Mio par fichier de session et 32 Mio pour la bibliothèque de profils.
+
 ## Installation
 
 1. **Choisissez le mode de fonctionnement** dans le tableau ci-dessous. Pour séparer les applications ou utiliser le micro virtuel, installez [Synchronous Audio Router 0.14.0 pour Windows x64](https://github.com/eiz/SynchronousAudioRouter/releases/tag/v0.14.0) avec le fichier `SynchronousAudioRouter-0.14.0.433-x64.msi` de l’éditeur.
-2. **Version installable**. Quittez la console avec **Quitter RustMeeter** dans la zone de notification, puis ouvrez `RustMeeter-0.2.22-windows-x64-setup.exe`. Une nouvelle installation utilise `%LOCALAPPDATA%\Programs\RustMeeter`. Une mise à jour conserve le dossier de l’installation existante pour retrouver les profils, les réglages, la session et le démarrage Windows. Ouvrez **RustMeeter** depuis le menu Démarrer. Le pilote SAR est facultatif et s’installe séparément. RustApps fournit RustPilot pour les mises à jour groupées.
+2. **Version installable**. Après publication de la 1.0.0, quittez la console avec **Quitter RustMeeter** dans la zone de notification, puis ouvrez `RustMeeter-1.0.0-windows-x64-setup.exe`. Une nouvelle installation utilise `%LOCALAPPDATA%\Programs\RustMeeter`. Une mise à jour conserve le dossier de l’installation existante pour retrouver les profils, les réglages, la session et le démarrage Windows. Ouvrez **RustMeeter** depuis le menu Démarrer. Le pilote SAR est facultatif et s’installe séparément. RustApps fournit RustPilot pour les mises à jour groupées.
 3. Baissez le volume d’écoute et libérez les périphériques que d’autres logiciels utilisent en exclusivité. Sans session enregistrée, le mix reste **En veille**. Dès qu’une session valide existe, RustMeeter démarre le mix à chaque lancement, y compris depuis le menu Démarrer. La première entrée est coupée et les effets vocaux sont désactivés à la reprise.
 
 | Mode | Matériel et logiciel | Possibilités |

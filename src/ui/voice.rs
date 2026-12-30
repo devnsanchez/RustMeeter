@@ -14,6 +14,7 @@ const DESCRIPTIONS: [&str; 6] = [
 impl Console {
     pub(super) fn voice(&mut self, ui: &mut Ui, r: Rect) {
         let palette = settings::colors(ui);
+        let opened = self.opened_and_sending();
         let p = &mut self.mix;
         let y = r.top();
         let x = r.right();
@@ -63,7 +64,7 @@ impl Console {
             ui,
             r.left(),
             y + 53.,
-            "Play active les effets. Stop te rend ta voix naturelle et garde tes réglages.",
+            "Stop rétablit la voix naturelle et garde tes réglages.",
             14.,
             palette.soft,
         );
@@ -79,7 +80,7 @@ impl Console {
             ui,
             r.left(),
             hint,
-            "Glisse un potard vers le haut ou le bas. Double-clique pour le remettre à zéro.",
+            "Glisse pour régler · Double-clic pour remettre à zéro",
             14.,
             palette.soft,
         );
@@ -95,8 +96,11 @@ impl Console {
             ui,
             box_at(r.left(), hint + 26., r.width(), 84.),
             p,
-            self.engine.is_some(),
-            self.physical_only,
+            self.engine.as_ref().map(|engine| VoicePaths {
+                input: opened.0[0],
+                sending: opened.1[0],
+                monitor: engine.opened_outputs()[1],
+            }),
         );
     }
 }
@@ -257,7 +261,25 @@ fn knob(ui: &Ui, c: Pos2, r: f32, amount: f32, accent: Color32, hovered: bool) {
     );
 }
 
-fn routing(ui: &Ui, r: Rect, p: &Profile, running: bool, physical_only: bool) {
+#[derive(Clone, Copy)]
+struct VoicePaths {
+    input: bool,
+    sending: bool,
+    monitor: bool,
+}
+
+fn mapping(p: &Profile, action: midi::Action) -> String {
+    match p
+        .bindings
+        .iter()
+        .find(|binding| binding.action() == Some(action))
+    {
+        Some(b) => format!("Canal MIDI {} · CC{}", (b.status & 15) + 1, b.cc),
+        None => "Aucune commande MIDI".into(),
+    }
+}
+
+fn routing(ui: &Ui, r: Rect, p: &Profile, paths: Option<VoicePaths>) {
     let palette = settings::colors(ui);
     let mic = p.channels[0];
     let microphone = if p.inputs[0].is_none() {
@@ -266,8 +288,10 @@ fn routing(ui: &Ui, r: Rect, p: &Profile, running: bool, physical_only: bool) {
         ("Micro coupé", RED)
     } else if mic.gain <= -60. || (!mic.solo && p.channels.iter().any(|c| c.solo)) {
         ("Micro inaudible", AMBER)
-    } else if !running {
+    } else if paths.is_none() {
         ("Mix en veille", palette.soft)
+    } else if !paths.is_some_and(|s| s.input) {
+        ("Entrée non ouverte", AMBER)
     } else {
         ("Micro ouvert", palette.primary)
     };
@@ -275,23 +299,35 @@ fn routing(ui: &Ui, r: Rect, p: &Profile, running: bool, physical_only: bool) {
         ("Envoi vers B1 désactivé", AMBER)
     } else if p.buses[5].mute || p.buses[5].gain <= -60. {
         ("Sortie B1 coupée", AMBER)
-    } else if (running && physical_only)
-        || p.outputs[5].as_deref().and_then(endpoints::identify) != Some(endpoints::SEND)
-    {
+    } else if p.outputs[5].as_deref().and_then(endpoints::identify) != Some(endpoints::SEND) {
         ("Micro B1 indisponible", AMBER)
+    } else if paths.is_none() {
+        ("B1 en veille", palette.soft)
+    } else if !paths.is_some_and(|s| s.sending) {
+        ("Aucun envoi vers B1", AMBER)
     } else {
-        ("Envoi vers B1 activé", palette.secondary)
+        ("Envoi vers B1 autorisé", palette.secondary)
     };
-    let monitor = if mic.routes[1] {
-        ("Retour casque A2 activé", palette.primary)
+    let monitor = if !mic.routes[1] {
+        ("Retour A2 désactivé", palette.soft)
+    } else if paths.is_none() {
+        ("Retour A2 en veille", palette.soft)
+    } else if !paths.is_some_and(|s| s.input && s.monitor)
+        || mic.mute
+        || mic.gain <= -60.
+        || (!mic.solo && p.channels.iter().any(|c| c.solo))
+        || p.buses[1].mute
+        || p.buses[1].gain <= -60.
+    {
+        ("Retour A2 indisponible", AMBER)
     } else {
-        ("Retour casque A2 désactivé", palette.soft)
+        ("Retour A2 autorisé", palette.primary)
     };
     fill(ui, r, 10, palette.panel);
     for (i, ((label, color), hint)) in [
-        (microphone, "M du premier curseur  ·  CC48"),
-        (b1, "Dorion  ·  Entrée RustMeeter Micro B1"),
-        (monitor, "R du premier curseur  ·  CC64"),
+        (microphone, mapping(p, midi::Action::Mute(0))),
+        (b1, "Entrée RustMeeter Micro B1".into()),
+        (monitor, mapping(p, midi::Action::Route(0, 1))),
     ]
     .into_iter()
     .enumerate()
@@ -307,13 +343,66 @@ fn routing(ui: &Ui, r: Rect, p: &Profile, running: bool, physical_only: bool) {
         ui.painter()
             .circle_filled(pos2(x + 24., r.top() + 29.), 4., color);
         left(ui, x + 38., r.top() + 29., label, 16., color);
-        left(ui, x + 38., r.top() + 55., hint, 14., palette.soft);
+        left(ui, x + 38., r.top() + 55., &hint, 14., palette.soft);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn voice_status_follows_custom_controls_and_opened_paths() {
+        let ctx = Context::default();
+        let mut p = Profile::default();
+        p.inputs[0] = Some("Micro".into());
+        p.outputs[5] = Some(endpoints::SEND.into());
+        p.channels[0].routes[5] = true;
+        p.channels[0].routes[1] = true;
+        p.bindings.push(midi::Binding {
+            id: "InMute1".into(),
+            status: 0xb2,
+            cc: 79,
+            on: 127,
+            off: 0,
+            feedback: false,
+        });
+        assert_eq!(mapping(&p, midi::Action::Mute(0)), "Canal MIDI 3 · CC79");
+        let inactive = VoicePaths {
+            input: true,
+            sending: false,
+            monitor: false,
+        };
+        let active = VoicePaths {
+            input: true,
+            sending: true,
+            monitor: true,
+        };
+        for (paths, wanted) in [
+            (None, ["B1 en veille", "Retour A2 en veille"]),
+            (
+                Some(inactive),
+                ["Aucun envoi vers B1", "Retour A2 indisponible"],
+            ),
+            (
+                Some(active),
+                ["Envoi vers B1 autorisé", "Retour A2 autorisé"],
+            ),
+        ] {
+            let draw = ctx.run(RawInput::default(), |ctx| {
+                CentralPanel::default().show(ctx, |ui| {
+                    routing(ui, box_at(0., 0., 948., 84.), &p, paths);
+                });
+            });
+            for label in wanted {
+                assert!(
+                    draw.shapes
+                        .iter()
+                        .any(|s| matches!(&s.shape, Shape::Text(t) if t.galley.text() == label))
+                );
+            }
+        }
+    }
 
     #[test]
     fn dial_drag_adjusts_the_level_across_pointer_frames_without_enabling_voice() {

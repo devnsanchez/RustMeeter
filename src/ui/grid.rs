@@ -211,7 +211,13 @@ impl Console {
             i,
             &mut self.mix,
             self.input_levels[i],
-            &self.devices.inputs,
+            &Connections {
+                inputs: &self.devices.inputs,
+                opened: self
+                    .engine
+                    .as_ref()
+                    .map(|engine| (engine.opened_inputs(), engine.opened_outputs())),
+            },
             &self.applications,
         ) {
             Some(ChannelAction::Settings) => self.selected = Some((true, i)),

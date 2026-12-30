@@ -3,12 +3,49 @@ use crate::endpoints::{self, SEND};
 use crate::midi::{self, Action, Binding};
 use serde::{Deserialize, Serialize};
 use std::fs;
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 #[path = "profile/library.rs"]
 pub mod library;
 
 pub const BUS: [&str; 8] = ["A1", "A2", "A3", "A4", "A5", "B1", "B2", "B3"];
+
+const MAX_PROFILE: usize = 4 * 1024 * 1024;
+const MAX_LIBRARY: usize = 32 * 1024 * 1024;
+
+fn read_bounded(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    fs::File::open(path)?
+        .take(limit as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > limit {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Fichier de profils trop volumineux",
+        ));
+    }
+    Ok(bytes)
+}
+
+// Never truncate an existing temporary file. Publish only validated data
+// after Windows has flushed it, leaving the previous session intact on error.
+fn save_json(path: &Path, value: &impl Serialize, limit: usize) -> io::Result<()> {
+    let data = serde_json::to_vec_pretty(value)?;
+    if data.len() > limit {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Fichier de profils trop volumineux",
+        ));
+    }
+    let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
+    let mut file = fs::File::create_new(&tmp)?;
+    let write = file.write_all(&data).and_then(|_| file.sync_all());
+    drop(file);
+    write.and_then(|_| fs::rename(&tmp, path)).inspect_err(|_| {
+        let _ = fs::remove_file(&tmp);
+    })
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Profile {
@@ -69,7 +106,7 @@ pub fn data_path(name: &str) -> PathBuf {
 
 impl Profile {
     pub fn load(path: &Path) -> Result<Self, String> {
-        let data = fs::read(path).map_err(|e| e.to_string())?;
+        let data = read_bounded(path, MAX_PROFILE).map_err(|e| e.to_string())?;
         let p: Self = serde_json::from_slice(&data).map_err(|e| e.to_string())?;
         p.validate()?;
         Ok(p.prepared())
@@ -223,11 +260,8 @@ impl Profile {
     }
 
     pub fn save(&self, path: &Path) -> Result<(), String> {
-        let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
-        let data = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
-        fs::write(&tmp, data)
-            .and_then(|_| fs::rename(tmp, path))
-            .map_err(|e| e.to_string())
+        self.validate()?;
+        save_json(path, self, MAX_PROFILE).map_err(|e| e.to_string())
     }
 
     pub fn reconcile(&mut self, ins: &[String], outs: &[String]) {
@@ -594,6 +628,31 @@ mod tests {
         let p: Profile = serde_json::from_value(legacy).unwrap();
         assert!(p.show_midi_routes);
         assert!(!p.show_midi_volume);
+    }
+
+    #[test]
+    fn invalid_or_interrupted_save_preserves_the_last_mix() {
+        let path = std::env::temp_dir().join(format!("rm-safe-mix-{}.json", std::process::id()));
+        let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
+        let mix = Profile::default();
+        mix.save(&path).unwrap();
+        let original = fs::read(&path).unwrap();
+        assert!(read_bounded(&path, original.len() - 1).is_err());
+        assert_eq!(read_bounded(&path, original.len()).unwrap(), original);
+        assert!(save_json(&path, &mix, original.len() - 1).is_err());
+        let mut changed = mix.clone();
+        changed.channels[0].gain = f32::NAN;
+        assert!(changed.save(&path).is_err());
+        changed.channels[0].gain = -18.;
+        fs::File::create_new(&tmp)
+            .unwrap()
+            .write_all(b"busy")
+            .unwrap();
+        assert!(changed.save(&path).is_err());
+        assert_eq!(fs::read(&tmp).unwrap(), b"busy");
+        assert_eq!(Profile::load(&path).unwrap(), mix);
+        fs::remove_file(tmp).unwrap();
+        fs::remove_file(path).unwrap();
     }
 
     #[test]

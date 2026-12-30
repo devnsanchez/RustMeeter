@@ -393,6 +393,10 @@ impl Engine {
         std::array::from_fn(|i| self.labels[i].is_some())
     }
 
+    pub fn opened_outputs(&self) -> [bool; 8] {
+        std::array::from_fn(|i| self.labels[i + 8].is_some())
+    }
+
     pub fn error(&self) -> Option<String> {
         let id = self.status.failed.load(Relaxed).checked_sub(1)?;
         let name = self.labels.get(id)?.as_deref()?;
@@ -597,18 +601,26 @@ impl Render for Mixer {
             frame[*i] = input.next();
         }
         let mixed = self.dsp.mix(frame);
-        for (peak, &[l, r]) in self.peaks.iter_mut().zip(&mixed) {
-            *peak = peak.max(l.abs()).max(r.abs());
-        }
+        // A saved route can point to an unopened device (physical-only
+        // mode). Meter only the streams in this mix, not those spare buses.
+        let clock = mixed[self.clock];
+        self.peaks[self.clock] = self.peaks[self.clock]
+            .max(clock[0].abs())
+            .max(clock[1].abs());
         for (i, output) in &mut self.outputs {
-            let _ = output.push(mixed[*i]);
+            let frame = mixed[*i];
+            if output.push(frame).is_ok() {
+                self.peaks[*i] = self.peaks[*i].max(frame[0].abs()).max(frame[1].abs());
+            }
         }
-        mixed[self.clock]
+        clock
     }
 
     fn finish(&mut self) {
-        for (i, peak) in self.peaks.iter().enumerate() {
-            self.status.outputs.report(i, *peak);
+        for (i, &peak) in self.peaks.iter().enumerate() {
+            if peak > 0. {
+                self.status.outputs.report(i, peak);
+            }
         }
     }
 }
@@ -1128,6 +1140,7 @@ mod tests {
     #[test]
     fn mixer_distributes_to_two_clocks_and_applies_latest_controls() {
         let mut channels = [Channel::default(); 8];
+        channels[4].routes[5] = true; // B1 assigned but not opened
         channels[4].routes[7] = true;
         let buses = [Bus::default(); 8];
         let (mut controls, rx) = triple_buffer::triple_buffer(&(channels, buses, Voice::default()));
@@ -1158,6 +1171,7 @@ mod tests {
                 assert_eq!(first, second);
                 let peaks = status.outputs.take();
                 assert_eq!(peaks[0], first[0]);
+                assert_eq!(peaks[5], 0.);
                 assert_eq!(peaks[7], second[0]);
                 assert_eq!(status.outputs.take(), [0.0; 8]);
             }
