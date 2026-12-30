@@ -1,6 +1,8 @@
 # RustMeeter
 
-> Version candidate 1.0.0. Les essais matériels sur poste réel, les vérifications de mise à niveau et la diffusion de la 1.0 restent en attente. Vérifiez la version et la signature de l’éditeur avant installation. [Sécurité](SECURITY.md) · [Données personnelles](PRIVACY.md)
+> **[Préversion 1.0.0 pour Windows x64](https://github.com/devnsanchez/RustMeeter/releases/tag/v1.0.0)** · Installateur non signé, réservé aux essais sur un profil de test. RustApps conserve la version stable 0.2.21. En cas d’alerte, gardez les protections de Windows actives.
+>
+> Les [essais sur Windows Server 2025 x64](https://github.com/devnsanchez/RustMeeter/actions/runs/52739060736) ont validé l’installation neuve et la mise à niveau depuis la 0.2.21 avec données fictives. Les essais sur console Korg et les sorties audio restent à réaliser. [Sécurité](SECURITY.md) · [Données personnelles](PRIVACY.md)
 
 **Console de mixage stéréo pour Windows x64, écrite en Rust.** Réglez séparément le son du jeu, du navigateur et d’un appel. Envoyez chaque piste au casque, aux enceintes ou vers un micro virtuel, à la souris ou avec un Korg nanoKONTROL2.
 
