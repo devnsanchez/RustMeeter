@@ -1,54 +1,71 @@
-// Optional artwork export from the project root (Node + sharp). Cargo uses
-// the checked-in PNG and ICO files, so building RustMeeter needs neither.
+// Optional artwork export. Cargo uses the checked-in PNG and ICO files.
+// npm install --prefix target/brand-tools --no-save --no-package-lock --ignore-scripts @resvg/resvg-js@2.6.2
+// node tools/export-brand.cjs --check   (compare a fresh export in target/)
+// node tools/export-brand.cjs           (update assets after editing the SVGs)
 const fs = require("node:fs");
-const sharp = require("sharp");
-const logo = fs.readFileSync("assets/logo.svg", "utf8");
-const defs = logo.match(/<defs>[\s\S]*?<\/defs>/)[0];
+const { join } = require("node:path");
+const { createRequire } = require("node:module");
 
-// Keep a full pixel between meter bars at the smallest Windows scales.
-function tile(size) {
-    const mark = size <= 20 ? `
-      <g transform="scale(6.25)" fill="#60e7bf">
-        <rect x="1" y="6" width="1" height="4" rx=".5"/>
-        <rect x="3" y="4" width="2" height="8" rx="1"/>
-        <path fill-rule="evenodd" d="M6 4Q6 3 7 3H10.5C15 3 15.5 8 12 9.5L14.6 13H12L9.5 9.8H8.3V13H6ZM8.3 5.1V7.8H10.4C12.4 7.8 12.4 5.1 10.4 5.1Z"/>
-      </g>` : '<use xlink:href="#mark" x="11" y="18"/>';
-    return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
-        width="1024" height="1024" viewBox="0 0 100 100">
-        ${defs}
-        <linearGradient id="base" x2=".35" y2="1">
-            <stop stop-color="#213746"/><stop offset=".52" stop-color="#14212f"/><stop offset="1" stop-color="#0b1019"/>
-        </linearGradient>
-        <linearGradient id="edge" x2=".2" y2="1">
-            <stop stop-color="#60838b"/><stop offset=".52" stop-color="#2a3c4b"/><stop offset="1" stop-color="#172635"/>
-        </linearGradient>
-        <rect x="1" y="1" width="98" height="98" rx="22" fill="url(#base)" stroke="url(#edge)" stroke-width="1.5"/>
-        ${mark}
-    </svg>`;
+const args = process.argv.slice(2);
+if (args.length > 1 || (args.length && args[0] !== "--check")) {
+    throw new Error("Usage: node tools/export-brand.cjs [--check]");
+}
+const check = args[0] === "--check";
+const assets = join(__dirname, "..", "assets");
+const target = join(__dirname, "..", "target");
+const tools = createRequire(join(target, "brand-tools", "package.json"));
+const { Resvg } = tools("@resvg/resvg-js");
+const sizes = [16, 20, 24, 28, 32, 40, 48, 64, 96, 128, 256];
+
+function render(svg, width) {
+    return new Resvg(svg, {
+        fitTo: { mode: "width", value: width },
+        font: { loadSystemFonts: false },
+    }).render().asPng();
 }
 
-// An ICO directory followed by the corresponding 32-bit PNG images.
-async function exportBrand() {
-    // At 150% scaling both header sizes downsample the 56 px mipmap.
-    await sharp(Buffer.from(logo), { density: 252 }).png().toFile("assets/logo.png");
-    const sizes = [16, 20, 24, 28, 32, 40, 48, 64, 96, 128, 256];
-    const directory = Buffer.alloc(6 + 16 * sizes.length);
+// ICONDIR followed by one directory entry per 32-bit PNG.
+function windowsIcon(frames) {
+    const directory = Buffer.alloc(6 + 16 * frames.size);
     directory.writeUInt16LE(1, 2);
-    directory.writeUInt16LE(sizes.length, 4);
-    const images = [];
+    directory.writeUInt16LE(frames.size, 4);
     let offset = directory.length;
-    for (const [i, size] of sizes.entries()) {
-        const png = await sharp(Buffer.from(tile(size))).resize(size).png().toBuffer();
-        if (size === 64) fs.writeFileSync("assets/RustMeeter.png", png);
-        const entry = 6 + 16 * i;
+    let entry = 6;
+    for (const [size, png] of frames) {
         directory[entry] = directory[entry + 1] = size % 256;
         directory.writeUInt16LE(1, entry + 4);
         directory.writeUInt16LE(32, entry + 6);
         directory.writeUInt32LE(png.length, entry + 8);
         directory.writeUInt32LE(offset, entry + 12);
-        images.push(png);
         offset += png.length;
+        entry += 16;
     }
-    fs.writeFileSync("assets/RustMeeter.ico", Buffer.concat([directory, ...images]));
+    return Buffer.concat([directory, ...frames.values()]);
 }
-exportBrand();
+
+const symbol = fs.readFileSync(join(assets, "symbole.svg"));
+const logo = fs.readFileSync(join(assets, "logo.svg"));
+const frames = new Map(sizes.map(size => [size, render(symbol, size)]));
+const files = {
+    "RustMeeter.ico": windowsIcon(frames),
+    "RustMeeter.png": frames.get(64),
+    "logo.png": render(logo, 1393), // 398 × 64 at 3.5× for the header mipmaps.
+};
+
+let output = assets;
+if (check) {
+    fs.mkdirSync(target, { recursive: true });
+    output = fs.mkdtempSync(join(target, "brand-check-"));
+}
+for (const [name, data] of Object.entries(files)) {
+    fs.writeFileSync(join(output, name), data);
+}
+if (check) {
+    for (const name of Object.keys(files)) {
+        const exported = fs.readFileSync(join(output, name));
+        if (!exported.equals(fs.readFileSync(join(assets, name)))) {
+            throw new Error(`${name} differs from the checked-in asset`);
+        }
+    }
+    console.log(`Matched ${frames.size} ICO frames, tray PNG and header PNG in ${output}`);
+}
