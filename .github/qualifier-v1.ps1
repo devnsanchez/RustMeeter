@@ -31,13 +31,15 @@ if (!$IsWindows -or ![Environment]::Is64BitProcess -or
 # Ne jamais laisser un chemin ou un condensat de workflow choisir à lui seul un EXE.
 $case = @{
     Name='RustMeeter'; Binary='RustMeeter.exe'; Data='Programs\RustMeeter'; Arp='RustMeeter'
-    Old='0.2.21'; Baseline='09ab58eb917e252f579062446262a03dc7ab3aafa9df104ce417ae8862cc5945'
-    Setup='59c8b6fe515976ad21bce2145b930476a3758ec7c96c608774eb41d1e088d566'
-    Exe='8ec567521fad62fefd5a79052174631ed9ec8fcb6fbf2606658ffb2ce72dee0c'
+    Old='1.0.0'; Baseline='59c8b6fe515976ad21bce2145b930476a3758ec7c96c608774eb41d1e088d566'
+    PreviousExe='8ec567521fad62fefd5a79052174631ed9ec8fcb6fbf2606658ffb2ce72dee0c'
+    Setup='050b9c95c6651193956ae0dc2dab493631297cff1c943642c1335c9ae38b9ec6'
+    Exe='22847a9c955cce4b691a70e9c3a757497e921f76be622dcec7f5ebbe00f9d97e'
 }
 $upgrade = $Mode -eq 'upgrade'
 $msi = $case.ContainsKey('Upgrade')
-if ($Version -cne '1.0.0' -or $Sha256 -ne $case.Setup -or $ExeSha256 -ne $case.Exe) {
+if ($Version -cne '1.0.1' -or $Sha256 -ne $case.Setup -or $ExeSha256 -ne $case.Exe -or
+    $case.Setup -cnotmatch '^[a-f0-9]{64}$' -or $case.Exe -cnotmatch '^[a-f0-9]{64}$') {
     throw 'Version ou empreinte hors du périmètre validé.'
 }
 if ($upgrade) {
@@ -161,7 +163,7 @@ try {
     $null = Register-CimIndicationEvent -SourceIdentifier $watch -Query "SELECT * FROM Win32_ProcessStartTrace WHERE ProcessName='$($case.Binary)'"
     $subscribed = $true
     if ($upgrade) {
-        $previousKey = Install-CheckedPackage $old $PreviousVersion ''
+        $previousKey = Install-CheckedPackage $old $PreviousVersion $case.PreviousExe
         [void][IO.Directory]::CreateDirectory($dataDir)
         Assert-PlainPath $dataDir
         $profileFiles = if ($App -eq 'rustmeeter') { @('Profils.json','Patou.json') } else { 'profil-fictif.json' }
