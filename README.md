@@ -1,16 +1,18 @@
 # RustMeeter
 
+RustMeeter est une **console de mixage pour Windows x64**. Baissez le son du jeu sans toucher au volume de l’appel, gardez la musique dans le casque et choisissez les pistes que vos correspondants entendront.
+
+[**Télécharger la version Windows**](https://github.com/devnsanchez/RustMeeter/releases/latest) · [Installation](#installation) · [Premier mix](#premier-mix) · [Routage](#routage) · [MIDI et voix](#midi-et-voix) · [Dépannage](#dépannage) · [Compilation](#compilation) · [Guide des agents](AGENTS.md)
+
+![Huit pistes au-dessus des huit sorties de RustMeeter. Le micro USB est coupé et les niveaux du jeu, de la musique et de l’appel sont visibles.](docs/console.png)
+
+*Console de démonstration de la version 1.0.0. La piste **Jeux** va au casque (A1). **Musique** va au casque et au salon (A3). Le curseur de chaque colonne règle cette piste seule.*
+
+Pour séparer les applications ou créer un micro virtuel, il faut le pilote **Synchronous Audio Router**. Vous pouvez mixer des entrées physiques sans ce pilote. Le contrôleur MIDI Korg nanoKONTROL2 est facultatif.
+
 > **[Préversion 1.0.0 pour Windows x64](https://github.com/devnsanchez/RustMeeter/releases/tag/v1.0.0)** · Installateur non signé, réservé aux essais sur un profil de test. RustApps conserve la version stable 0.2.21. En cas d’alerte, gardez les protections de Windows actives.
 >
 > Les [essais sur Windows Server 2025 x64](https://github.com/devnsanchez/RustMeeter/actions/runs/52739060736) ont validé l’installation neuve et la mise à niveau depuis la 0.2.21 avec données fictives. Les essais sur console Korg et les sorties audio restent à réaliser. [Sécurité](SECURITY.md) · [Données personnelles](PRIVACY.md)
-
-**Console de mixage stéréo pour Windows x64, écrite en Rust.** Réglez séparément le son du jeu, du navigateur et d’un appel. Envoyez chaque piste au casque, aux enceintes ou vers un micro virtuel, à la souris ou avec un Korg nanoKONTROL2.
-
-[**Télécharger la version Windows**](https://github.com/devnsanchez/RustMeeter/releases/latest) · [Installation](#installation) · [Routage](#routage) · [MIDI et voix](#midi-et-voix) · [Dépannage](#dépannage) · [Compilation](#compilation) · [Guide des agents](AGENTS.md)
-
-![Console de RustMeeter avec huit entrées et huit bus de sortie](docs/console.png)
-
-*Exemple après configuration. Le profil de départ laisse le choix des périphériques physiques et garde le micro coupé.*
 
 La version de RustMeeter apparaît au bas de chaque page, à gauche du bouton **Actualiser**. Quand la console est masquée, survolez son icône dans la zone de notification Windows pour lire la version en cours.
 
