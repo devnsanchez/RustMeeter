@@ -1,4 +1,4 @@
-# RustMeeter
+# <img src="https://raw.githubusercontent.com/devnsanchez/RustMeeter/main/assets/RustMeeter.png" width="40" height="40" alt="" align="absmiddle"> RustMeeter
 
 RustMeeter est une **console de mixage pour Windows x64**. Baissez le son du jeu sans toucher au volume de l’appel, gardez la musique dans le casque et choisissez les pistes que vos correspondants entendront.
 
