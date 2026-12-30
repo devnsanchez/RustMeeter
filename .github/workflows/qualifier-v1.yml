@@ -36,7 +36,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           if ($env:EXPECTED -ne '59c8b6fe515976ad21bce2145b930476a3758ec7c96c608774eb41d1e088d566' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
               $env:GITHUB_SHA -cnotmatch '^[a-f0-9]{40}$') { throw 'Banc ou paquet incorrect.' }
-          git -c credential.helper= -c credential.interactive=false clone --no-tags --single-branch --branch main --filter=blob:none --no-checkout https://github.com/devnsanchez/RustMeeter.git .
+          git -c credential.helper= -c credential.interactive=false clone --no-tags --single-branch --branch main --depth 10 --no-checkout https://github.com/devnsanchez/RustMeeter.git .
           if ($LASTEXITCODE) { throw 'Sources inaccessibles.' }
           $revision = git rev-parse HEAD
           if ($LASTEXITCODE -or $revision -cne $env:GITHUB_SHA) { throw 'Révision inattendue.' }
