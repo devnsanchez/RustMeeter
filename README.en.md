@@ -1,0 +1,29 @@
+# <img src="https://raw.githubusercontent.com/devnsanchez/RustMeeter/main/assets/RustMeeter.png" width="40" height="40" alt="" align="absmiddle"> RustMeeter
+
+[Français](README.md) · [Official site](https://devnsanchez.github.io/RustApps/en/#RustMeeter) · [Discussions](https://github.com/devnsanchez/RustApps/discussions) · [Report a bug](https://github.com/devnsanchez/RustMeeter/issues/new?template=bug.md) · [Contribute](CONTRIBUTING.md)
+
+RustMeeter is a Windows x64 audio mixer. Adjust the game and voice chat separately, keep music in your headphones and choose what goes to a call.
+
+> **Windows x64** · [Release notes and installers](https://github.com/devnsanchez/RustMeeter/releases/latest)
+>
+> The installer described in the French guide is unsigned. Check the release notes and SHA-256 checksum before running it. A matching checksum alone does not establish publisher identity. If Windows warns you, stop and keep protection enabled.
+
+![Eight mixer channels above eight outputs. The USB microphone is muted and several tracks show activity.](docs/console.png)
+
+## Follow the signal
+
+1. In the sample mix, **Jeux** (Games) goes to headphones on A1. Lowering its fader leaves the call level unchanged.
+2. **Musique** (Music) goes to A1 and A3. Each send determines which output receives the track.
+3. Check every send to B1 before a call. A track in your headphones can also reach the virtual microphone if its B1 send is enabled.
+
+## Requirements and limits
+
+Physical inputs work without an extra driver. Splitting applications or creating a virtual microphone requires Synchronous Audio Router. A Korg nanoKONTROL2 is optional. Actual audio routing and MIDI reconnect behaviour need testing on each setup.
+
+## Give feedback without installing
+
+On the [sample console](docs/console.png), how would you check whether music reaches the virtual microphone? [Share your answer in RustApps Discussions](https://github.com/devnsanchez/RustApps/discussions) and mention **RustMeeter**. English and French are both welcome.
+
+Check the version in the release notes before testing an upgrade. For a code change, see the [build instructions in French](README.md#compilation) and the [contribution guide](CONTRIBUTING.md).
+
+[Privacy](PRIVACY.md) · [Report a security issue privately](SECURITY.md) · [License](LICENSE)

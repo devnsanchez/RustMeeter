@@ -1,5 +1,9 @@
 # <img src="https://raw.githubusercontent.com/devnsanchez/RustMeeter/main/assets/RustMeeter.png" width="40" height="40" alt="" align="absmiddle"> RustMeeter
 
+<!-- rustapps-community -->
+[English](README.en.md) · [Site officiel](https://devnsanchez.github.io/RustApps/#RustMeeter) · [Discussions](https://github.com/devnsanchez/RustApps/discussions) · [Signaler un bug](https://github.com/devnsanchez/RustMeeter/issues/new?template=bug.md) · [Contribuer](CONTRIBUTING.md)
+<!-- /rustapps-community -->
+
 RustMeeter est une **console de mixage pour Windows x64**. Baissez le son du jeu sans toucher au volume de l’appel, gardez la musique dans le casque et choisissez les pistes que vos correspondants entendront.
 
 [**Télécharger la version Windows**](https://github.com/devnsanchez/RustMeeter/releases/latest) · [Installation](#installation) · [Premier mix](#premier-mix) · [Routage](#routage) · [MIDI et voix](#midi-et-voix) · [Dépannage](#dépannage) · [Compilation](#compilation) · [Guide des agents](AGENTS.md)
