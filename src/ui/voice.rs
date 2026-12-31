@@ -107,23 +107,23 @@ impl Console {
 
 fn effect(ui: &mut Ui, r: Rect, p: &mut Profile, i: usize) {
     let palette = settings::colors(ui);
-    fill(ui, r, 10, palette.panel);
     let accent = if p.voice.enabled {
         palette.primary
     } else {
         palette.secondary
     };
+    studio::strip(ui, r, palette, accent, true, false);
     let cx = r.center().x;
     let top = r.top();
     let center_at = |y, w, h| Rect::from_center_size(pos2(cx, y), vec2(w, h));
     let badge = center_at(top + r.height() * 0.09, 86., 22.);
     fill(ui, badge, 5, accent.gamma_multiply(0.13));
     center(ui, badge, &format!("POTARD {}", i + 3), 12., accent);
-    center(
-        ui,
-        center_at(top + r.height() * 0.21, r.width(), 23.),
+    ui.painter().text(
+        pos2(cx, top + r.height() * 0.21),
+        Align2::CENTER_CENTER,
         VOICE_NAMES[i],
-        20.,
+        semibold(ui, 20.),
         TEXT,
     );
     center(
@@ -243,17 +243,30 @@ fn knob(ui: &Ui, c: Pos2, r: f32, amount: f32, accent: Color32, hovered: bool) {
             Stroke::new(1.5_f32, col),
         );
     }
-    painter.circle_filled(c + vec2(0., 3.), r - 7., palette.bg);
-    painter.circle(
-        c,
-        r - 8.,
-        if hovered {
-            palette.line
-        } else {
-            palette.button
-        },
-        Stroke::new(1.5_f32, if hovered { accent } else { palette.line }),
-    );
+    painter.circle_filled(c + vec2(0., 3.), r - 6., palette.dark);
+    let face = if hovered {
+        palette.line
+    } else {
+        palette.button
+    };
+    // Sample one fixed light direction around the machined edge.
+    let mut rim = Mesh::default();
+    rim.reserve_vertices(128);
+    rim.reserve_triangles(128);
+    for i in 0..64 {
+        let dir = Vec2::angled(PI * i as f32 / 32.);
+        let light = (0.5 - dir.y * 0.42 - dir.x * 0.16).clamp(0., 1.);
+        let edge = if hovered { accent } else { palette.soft };
+        rim.colored_vertex(c + dir * (r - 7.), studio::tint(palette.dark, edge, light));
+        rim.colored_vertex(c + dir * (r - 11.), studio::tint(face, palette.dark, light));
+        let a = 2 * i;
+        let b = (a + 2) % 128;
+        rim.add_triangle(a, a + 1, b);
+        rim.add_triangle(b, a + 1, b + 1);
+    }
+    painter.add(rim);
+    painter.circle_filled(c, r - 10., face);
+    painter.circle_stroke(c, r - 14., Stroke::new(1_f32, palette.panel));
     let d = direction(amount);
     painter.line_segment(
         [c + d * (r * 0.45), c + d * (r - 12.)],

@@ -164,7 +164,13 @@ impl Settings {
         self.sidebar(ui, side);
         let x = side.right() + gap;
         let y = r.top() + 34.;
-        left(ui, x, y, self.section.title(), 24., TEXT);
+        ui.painter().text(
+            pos2(x, y),
+            Align2::LEFT_CENTER,
+            self.section.title(),
+            semibold(ui, 24.),
+            TEXT,
+        );
         left(ui, x, y + 31., self.section.detail(), 14., c.soft);
         if let Some(error) = &self.error {
             let retry = box_at(r.right() - 200., y - 15., 200., 30.);

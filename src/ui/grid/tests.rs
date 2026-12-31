@@ -9,6 +9,14 @@ fn wide_deck_preserves_the_saved_grid_and_compact_targets() {
         let area = box_at(21., 113., width, height);
         let (inputs, buses) = grid.split_deck(area).unwrap();
         assert!(inputs.width() / 8. >= 108.);
+        for i in 0..8 {
+            let strip = deck_strip(inputs, i);
+            assert!(strip.width() >= 108. && inputs.contains_rect(strip));
+            if i > 0 {
+                assert!(strip.left() > deck_strip(inputs, i - 1).right());
+            }
+        }
+        assert_eq!(deck_strip(inputs, 7).right(), inputs.right());
         assert!(buses.width() >= 268. && buses.height() / 8. >= 60.);
         assert!(area.contains_rect(inputs) && area.contains_rect(buses));
         assert!(!inputs.intersects(buses));

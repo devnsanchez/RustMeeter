@@ -10,7 +10,7 @@ RustMeeter est une **console de mixage pour Windows x64**. Baissez le son du jeu
 
 ![Huit pistes au-dessus des huit sorties de RustMeeter. Le micro USB est coupé et les niveaux du jeu, de la musique et de l’appel sont visibles.](docs/console.png)
 
-*Console de démonstration de la version 1.0.0. La piste **Jeux** va au casque (A1). **Musique** va au casque et au salon (A3). Le curseur de chaque colonne règle cette piste seule.*
+*Console de démonstration de la version 1.1.0. La piste **Jeux** va au casque (A1) et aux enceintes (A2). **Musique** va au casque et au salon (A3). Le curseur de chaque colonne règle cette piste seule.*
 
 Pour séparer les applications ou créer un micro virtuel, il faut le pilote **Synchronous Audio Router**. Vous pouvez mixer des entrées physiques sans ce pilote. Le contrôleur MIDI Korg nanoKONTROL2 est facultatif.
 
@@ -19,6 +19,12 @@ Pour séparer les applications ou créer un micro virtuel, il faut le pilote **S
 > Les [essais d’installation sur Windows Server 2025 x64](https://github.com/devnsanchez/RustMeeter/actions/workflows/qualifier-v1.yml) utilisent des données fictives. Le fonctionnement des voyants et des sorties audio dépend du matériel. [Sécurité](SECURITY.md) · [Données personnelles](PRIVACY.md)
 
 La version de RustMeeter apparaît au bas de chaque page, à gauche du bouton **Actualiser**. Quand la console est masquée, survolez son icône dans la zone de notification Windows pour lire la version en cours.
+
+### Console de studio dans la version 1.1.0
+
+Le nombre au-dessus du curseur indique le gain réglé en dB. La barre à droite suit le niveau du signal. Quand la piste est assez haute, le tracé sous son nom montre les 2,4 dernières secondes du niveau d’entrée. Il reste visible sur une piste coupée pour aider à repérer une source active. Il ne prouve pas qu’un son est envoyé. RustMeeter ne conserve que des valeurs de niveau en mémoire, sans enregistrer le son.
+
+La teinte rouge indique une coupure. Le contour ambre signale un envoi enregistré mais indisponible pendant le mix. Les couleurs de piste et le contraste restent personnalisables dans **Paramètres → Apparence**.
 
 ### Reconnexion du Korg dans la version 1.0.1
 
@@ -33,7 +39,7 @@ La page **Voix** distingue la veille, une sortie fermée et un envoi autorisé. 
 ## Installation
 
 1. **Choisissez le mode de fonctionnement** dans le tableau ci-dessous. Pour séparer les applications ou utiliser le micro virtuel, installez [Synchronous Audio Router 0.14.0 pour Windows x64](https://github.com/eiz/SynchronousAudioRouter/releases/tag/v0.14.0) avec le fichier `SynchronousAudioRouter-0.14.0.433-x64.msi` de l’éditeur.
-2. **Installez RustMeeter**. Si la console est ouverte, attendez la fin du mix et choisissez **Quitter RustMeeter** dans la zone de notification. Ouvrez ensuite `RustMeeter-1.0.1-windows-x64-setup.exe`. Une nouvelle installation utilise `%LOCALAPPDATA%\Programs\RustMeeter`. Une mise à jour conserve le dossier de l’installation existante pour retrouver les profils, les réglages, la session et le démarrage Windows. Ouvrez **RustMeeter** depuis le menu Démarrer. Le pilote SAR est facultatif et s’installe séparément. RustApps fournit RustPilot pour les mises à jour groupées.
+2. **Installez RustMeeter**. Si la console est ouverte, attendez la fin du mix et choisissez **Quitter RustMeeter** dans la zone de notification. Ouvrez ensuite `RustMeeter-1.1.0-windows-x64-setup.exe`. Une nouvelle installation utilise `%LOCALAPPDATA%\Programs\RustMeeter`. Une mise à jour conserve le dossier de l’installation existante pour retrouver les profils, les réglages, la session et le démarrage Windows. Ouvrez **RustMeeter** depuis le menu Démarrer. Le pilote SAR est facultatif et s’installe séparément. RustApps fournit RustPilot pour les mises à jour groupées.
 3. Baissez le volume d’écoute et libérez les périphériques que d’autres logiciels utilisent en exclusivité. Sans session enregistrée, le mix reste **En veille**. Dès qu’une session valide existe, RustMeeter démarre le mix à chaque lancement, y compris depuis le menu Démarrer. La première entrée est coupée et les effets vocaux sont désactivés à la reprise.
 
 | Mode | Matériel et logiciel | Possibilités |

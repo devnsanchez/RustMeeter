@@ -269,7 +269,7 @@ fn mixer(ui: &Ui, r: Rect, c: Colors) {
             area.height(),
         );
         let hue = if i < 2 { c.primary } else { c.secondary };
-        fill(ui, strip, 5, c.panel);
+        studio::strip(ui, strip, c, hue, true, false);
         let x = strip.center().x - 3.;
         let height = strip.height() - 37.;
         let bottom = strip.bottom() - 21.;
@@ -283,6 +283,8 @@ fn mixer(ui: &Ui, r: Rect, c: Colors) {
         fill(ui, box_at(x - 1.5, bottom - height, 3., height), 1, c.dark);
         fill(ui, box_at(x - 1., thumb, 2., bottom - thumb), 1, hue);
         fill(ui, box_at(x - 6., thumb - 3., 12., 6.), 2, TEXT);
+        fill(ui, box_at(x - 6., thumb - 1., 12., 2.), 0, c.dark);
+        fill(ui, box_at(x - 4., thumb - 0.5, 8., 1.), 0, hue);
         for k in 0..(height / 4.) as i32 {
             let y = bottom - (k + 1) as f32 * 4.;
             fill(

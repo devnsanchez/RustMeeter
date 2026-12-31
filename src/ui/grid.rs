@@ -203,6 +203,14 @@ fn cell_rect(row: Rect, col: usize, columns: usize) -> Rect {
     )
 }
 
+fn deck_strip(inputs: Rect, i: usize) -> Rect {
+    let w = inputs.width() / 8.;
+    let gap = (w - 108.).clamp(0., 7.);
+    let stride = w + gap / 8.;
+    let x = inputs.left() + stride * i as f32;
+    box_at(x, inputs.top(), stride - gap, inputs.height())
+}
+
 impl Console {
     fn input_strip(&mut self, ui: &mut Ui, rect: Rect, i: usize) {
         match channel(
@@ -274,21 +282,16 @@ impl Console {
                 semibold(ui, 16.),
                 TEXT,
             );
-            fill(ui, inputs, 10, palette.panel);
             fill(ui, buses, 10, palette.panel);
-            let w = inputs.width() / 8.;
+            ui.painter().rect_stroke(
+                buses,
+                10,
+                Stroke::new(1_f32, palette.line),
+                StrokeKind::Inside,
+            );
             let h = buses.height() / 8.;
             for i in 0..8 {
-                let x = inputs.left() + w * i as f32;
-                let strip = box_at(x, inputs.top(), w, inputs.height());
-                self.input_strip(ui, strip, i);
-                if i > 0 {
-                    ui.painter().vline(
-                        x,
-                        inputs.top() + 12. ..=inputs.bottom() - 12.,
-                        Stroke::new(1_f32, palette.line),
-                    );
-                }
+                self.input_strip(ui, deck_strip(inputs, i), i);
             }
             for i in 0..8 {
                 let row = box_at(buses.left(), buses.top() + h * i as f32, buses.width(), h);

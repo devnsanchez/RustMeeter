@@ -4,11 +4,11 @@ use crate::profile::library::{self, Edit, Library};
 
 pub(super) fn open_button(ui: &mut Ui, r: Rect, name: &str) -> bool {
     let (response, color) = button_face(ui, "profile", r, "Profils", TEXT, false);
-    center(
-        ui,
-        r.with_max_y(r.center().y + 3.),
+    ui.painter().text(
+        r.center() - vec2(0., 8.),
+        Align2::CENTER_CENTER,
         "Profils  ›",
-        14.,
+        semibold(ui, 13.),
         color,
     );
     clipped(

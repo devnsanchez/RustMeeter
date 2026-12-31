@@ -12,7 +12,9 @@ RustMeeter is a Windows x64 audio mixer. Adjust the game and voice chat separate
 
 ## Follow the signal
 
-1. In the sample mix, **Jeux** (Games) goes to headphones on A1. Lowering its fader leaves the call level unchanged.
+In 1.1.0 the number above a fader shows its gain in dB. Tall strips also show 2.4 seconds of input levels, even while muted. RustMeeter only holds these readings in memory. It does not record audio.
+
+1. In the sample mix, **Jeux** (Games) goes to headphones on A1 and speakers on A2. Lowering its fader leaves the call level unchanged.
 2. **Musique** (Music) goes to A1 and A3. Each send determines which output receives the track.
 3. Check every send to B1 before a call. A track in your headphones can also reach the virtual microphone if its B1 send is enabled.
 

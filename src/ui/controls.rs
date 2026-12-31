@@ -4,6 +4,8 @@ use super::{
 };
 use eframe::egui::*;
 use std::hash::Hash;
+mod history;
+pub(super) mod studio;
 pub const TEXT: Color32 = Color32::from_rgb(242, 245, 248);
 pub const AMBER: Color32 = Color32::from_rgb(255, 209, 128);
 pub const RED: Color32 = Color32::from_rgb(255, 157, 159);
@@ -36,17 +38,20 @@ pub fn selection_color(panel: Color32) -> Color32 {
 
 // Keep navigation independent of the user's two track and meter colors.
 pub fn navigation(ui: &Ui, response: &Response, rect: Rect, active: bool, horizontal: bool) {
-    let panel = colors(ui).panel;
+    let c = colors(ui);
     if active {
-        fill(ui, rect, 6, selection_color(panel));
+        fill(ui, rect, 8, selection_color(c.panel));
         let mark = if horizontal {
-            Rect::from_center_size(rect.center_bottom() - vec2(0., 1.), vec2(14., 2.))
+            Rect::from_center_size(
+                rect.center_bottom() - vec2(0., 1.),
+                vec2(rect.width() * 0.53, 2.),
+            )
         } else {
-            Rect::from_center_size(rect.left_center() + vec2(1., 0.), vec2(2., 14.))
+            Rect::from_center_size(rect.left_center() + vec2(1., 0.), vec2(2., 21.))
         };
         fill(ui, mark, 1, ACTION);
     } else if response.hovered() {
-        fill(ui, rect, 6, panel);
+        fill(ui, rect, 8, c.button);
     }
     focus(ui, response, rect.expand(1.));
 }
@@ -88,14 +93,17 @@ pub fn right(ui: &Ui, x: f32, y: f32, s: &str, size: f32, c: Color32) {
     );
 }
 pub fn clipped(ui: &Ui, r: Rect, s: &str, size: f32, c: Color32) {
-    let mut job = text::LayoutJob::simple_singleline(s.into(), FontId::proportional(size), c);
+    label_in(ui, r, s, FontId::proportional(size), c);
+}
+fn label_in(ui: &Ui, r: Rect, s: &str, font: FontId, c: Color32) {
+    let mut job = text::LayoutJob::simple_singleline(s.into(), font, c);
     job.wrap = text::TextWrapping::truncate_at_width(r.width() - 6.);
     let galley = ui.painter().layout_job(job);
     ui.painter()
         .galley(r.center() - galley.size() * 0.5, galley, c);
 }
 pub fn section(ui: &Ui, x: f32, y: f32, title: &str, count: &str, color: Color32) {
-    ui.painter().text(
+    let caption = ui.painter().text(
         pos2(x, y),
         Align2::LEFT_CENTER,
         title,
@@ -103,12 +111,19 @@ pub fn section(ui: &Ui, x: f32, y: f32, title: &str, count: &str, color: Color32
         TEXT,
     );
     let at = box_at(
-        x + 84.,
+        caption.right() + 9.,
         y - 10.,
-        if count.len() > 2 { 46. } else { 30. },
+        if count.len() > 2 { 46. } else { 23. },
         20.,
     );
-    center(ui, at, count, 12., color);
+    fill(ui, at, 5, colors(ui).button);
+    ui.painter().text(
+        at.center(),
+        Align2::CENTER_CENTER,
+        count,
+        semibold(ui, 12.),
+        color,
+    );
 }
 pub fn button(ui: &mut Ui, id: impl Hash, r: Rect, title: &str, c: Color32, on: bool) -> bool {
     button_response(ui, id, r, title, c, on).clicked()
@@ -123,19 +138,19 @@ pub fn button_response(
     on: bool,
 ) -> Response {
     let (response, fg) = button_face(ui, id, r, title, c, on);
-    clipped(
-        ui,
-        r,
-        title,
-        if r.height() > 33. {
-            14.
-        } else if r.width() < 40. {
-            12.
-        } else {
-            13.
-        },
-        fg,
-    );
+    let size = if r.height() > 33. {
+        14.
+    } else if r.width() < 40. {
+        12.
+    } else {
+        13.
+    };
+    let font = if on && r.width() >= 26. {
+        semibold(ui, size)
+    } else {
+        FontId::proportional(size)
+    };
+    label_in(ui, r, title, font, fg);
     response
 }
 
@@ -165,16 +180,7 @@ pub fn button_face(
     } else {
         c
     };
-    fill(
-        ui,
-        r,
-        6,
-        if response.is_pointer_button_down_on() {
-            bg.gamma_multiply(0.7)
-        } else {
-            bg
-        },
-    );
+    studio::key(ui, r, &response, bg, on);
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, title));
     focus(ui, &response, r.expand(1.));
     (response, fg)
@@ -217,18 +223,7 @@ fn mute_button(ui: &mut Ui, id: impl Hash, r: Rect, muted: bool, label: &str) ->
             format!("Son coupé · {label}"),
         )
     });
-    fill(
-        ui,
-        r,
-        6,
-        if muted {
-            RED
-        } else if response.hovered() {
-            c.line
-        } else {
-            c.button
-        },
-    );
+    studio::key(ui, r, &response, if muted { RED } else { c.button }, muted);
     let center = r.center();
     let point = |x, y| center + vec2(x, y);
     let ink = if muted { c.dark } else { TEXT };
@@ -440,8 +435,10 @@ pub(super) fn meter(ui: &Ui, r: Rect, level: f32, vertical: bool) {
 fn fader(ui: &mut Ui, r: Rect, id: impl Hash, gain: &mut f32, hue: Color32, vertical: bool) {
     let prefs = current(ui);
     let palette = colors(ui);
+    // The cap extends beyond the end stops. Keep the original gain mapping.
+    let hit = if vertical { r.expand2(vec2(0., 3.)) } else { r };
     let resp = ui
-        .interact(r, ui.id().with(id), Sense::click_and_drag())
+        .interact(hit, ui.id().with(id), Sense::click_and_drag())
         .on_hover_cursor(if vertical {
             CursorIcon::ResizeVertical
         } else {
@@ -486,45 +483,24 @@ fn fader(ui: &mut Ui, r: Rect, id: impl Hash, gain: &mut f32, hue: Color32, vert
     let v = len * fraction;
     let x = r.center().x;
     let y = r.center().y;
+    let hot = resp.hovered() || resp.dragged();
     if vertical {
         let base = r.bottom() - radius;
-        fill(
-            ui,
-            box_at(x - 3., r.top() + radius, 6., len),
-            3,
-            palette.dark,
-        );
-        fill(
-            ui,
-            box_at(x - 2., base - v, 4., v),
-            2,
-            hue.gamma_multiply(0.77),
-        );
+        let rail = box_at(x - 4., r.top() + radius, 8., len);
+        fill(ui, rail.expand(1.), 5, palette.line);
+        fill(ui, rail, 4, palette.dark);
+        if v > 1. {
+            fill(
+                ui,
+                box_at(x - 1.5, base - v, 3., v - 1.),
+                2,
+                hue.gamma_multiply(0.77),
+            );
+        }
         if prefs.show_scale {
             graduations(ui, x, base, len, hue);
         }
-        let thumb = Rect::from_center_size(pos2(x, base - v), vec2(28., 22.));
-        fill(ui, thumb, 4, Color32::from_gray(133));
-        fill(
-            ui,
-            thumb.with_max_y(thumb.bottom() - 3.),
-            4,
-            if resp.hovered() {
-                hue
-            } else {
-                Color32::from_gray(200)
-            },
-        );
-        ui.painter().hline(
-            x - 11. ..=x + 11.,
-            thumb.top() + 1.,
-            Stroke::new(1_f32, TEXT),
-        );
-        ui.painter().hline(
-            x - 14. ..=x + 14.,
-            base - v,
-            Stroke::new(2_f32, palette.dark),
-        );
+        studio::thumb(ui, pos2(x, base - v), hue, true, hot);
     } else {
         fill(
             ui,
@@ -533,13 +509,23 @@ fn fader(ui: &mut Ui, r: Rect, id: impl Hash, gain: &mut f32, hue: Color32, vert
             palette.dark,
         );
         fill(ui, box_at(r.left() + radius, y - 2., v, 4.), 2, hue);
-        fill(ui, box_at(r.left() + v, y - 9., 12., 18.), 3, TEXT);
+        studio::thumb(ui, pos2(r.left() + radius + v, y), hue, false, hot);
     }
     focus(ui, &resp, r);
 }
 
 fn graduations(ui: &Ui, x: f32, base: f32, len: f32, hue: Color32) {
     let palette = colors(ui);
+    if len >= 240. {
+        let tick = Stroke::new(1_f32, studio::tint(palette.line, palette.soft, 0.3));
+        for i in (1..32).filter(|i| i % 4 != 0) {
+            let y = base - len * i as f32 / 32.;
+            ui.painter().extend([
+                Shape::hline(x - 14. ..=x - 10., y, tick),
+                Shape::hline(x + 10. ..=x + 14., y, tick),
+            ]);
+        }
+    }
     for (stop, label) in [
         (12., "+12"),
         (6., "+6"),
@@ -554,7 +540,7 @@ fn graduations(ui: &Ui, x: f32, base: f32, len: f32, hue: Color32) {
         let ty = base - len * volume_pos(stop);
         let major = stop == 0.;
         let color = if major { hue } else { palette.soft };
-        if len >= 185. || (![6., -6., -36., -48.].contains(&stop) && (len >= 104. || stop != -24.))
+        if len >= 154. || (![6., -6., -36., -48.].contains(&stop) && (len >= 104. || stop != -24.))
         {
             right(ui, x - 26., ty, label, 11., color);
         }
@@ -602,6 +588,7 @@ struct Level<'a> {
     mute: bool,
     peak: f32,
     hue: Color32,
+    history_height: f32,
 }
 
 impl Level<'_> {
@@ -622,22 +609,22 @@ impl Level<'_> {
             );
             head + (r.height() - 142.) * 0.5
         } else {
-            rule(ui, x + 10., r.right() - 10., head);
+            let head = if self.history_height > 0. {
+                head + self.history_height
+            } else {
+                rule(ui, x + 10., r.right() - 10., head);
+                head
+            };
             let y = if vertical {
-                head + 35.
+                head + if r.height() >= 410. { 44. } else { 35. }
             } else {
                 // Allow 20 points for the gain and 35 for the fader and meter.
                 head + 20. + (buttons_y - head - 55.) * 0.6
             };
-            center(
+            studio::readout(
                 ui,
                 box_at(x, head, r.width(), y - head),
                 &gain_text,
-                if r.width() < 137. || size == StripSize::Compact {
-                    16.
-                } else {
-                    18.
-                },
                 if self.mute { RED } else { self.hue },
             );
             y
@@ -647,7 +634,7 @@ impl Level<'_> {
             let h = buttons_y - 8. - y;
             (
                 box_at(cx - 25., y, 50., h),
-                box_at(cx + 31., y + 10., 8., h - 20.),
+                box_at(cx + 31., y + 10., 9., h - 20.),
             )
         } else {
             (
@@ -656,6 +643,9 @@ impl Level<'_> {
             )
         };
         fader(ui, slider, id, self.gain, self.hue, vertical);
+        if vertical {
+            fill(ui, scale.expand(3.), 4, colors(ui).dark);
+        }
         meter(ui, scale, self.peak, vertical);
     }
 }
@@ -740,7 +730,7 @@ pub(super) fn channel(
         palette.primary
     };
     let narrow = w < 137.;
-    fill(ui, r, 10, if active { palette.panel } else { palette.idle });
+    studio::strip(ui, r, palette, hue, active, ch.mute);
     let size = StripSize::new(r);
     let short = size == StripSize::Compact;
     let title_y = top + if short { 14. } else { 20. };
@@ -766,7 +756,12 @@ pub(super) fn channel(
         fill(ui, rtop, 6, palette.line)
     }
     focus(ui, &choose, rtop);
-    let number = box_at(x + 10., title_y - 10., 23., 21.);
+    let tight = w < 125.;
+    let number = if tight {
+        box_at(x + 5., title_y - 10., 20., 21.)
+    } else {
+        box_at(x + 8., title_y - 10., 23., 21.)
+    };
     fill(
         ui,
         number,
@@ -784,12 +779,26 @@ pub(super) fn channel(
         12.,
         if signal { palette.dark } else { hue },
     );
-    let title = box_at(x + 36., title_y - 14., w - 54., 28.);
-    clipped(
+    let title = box_at(
+        number.right(),
+        title_y - 14.,
+        r.right() - number.right() - 16.,
+        28.,
+    );
+    label_in(
         ui,
         title,
         &p.labels[i],
-        if narrow { 13. } else { 15. },
+        semibold(
+            ui,
+            if tight {
+                12.
+            } else if narrow {
+                13.
+            } else {
+                15.
+            },
+        ),
         if active { TEXT } else { palette.soft },
     );
     if signal {
@@ -823,7 +832,12 @@ pub(super) fn channel(
         };
         // Keep a distinct device name visible. If the two names coincide,
         // use the spare line to explain what the saved sends currently do.
-        if active
+        if active && linked && detail == p.labels[i] && ports.opened.is_none() {
+            detail = if ch.mute { "Son coupé" } else { "En veille" }.into();
+            if ch.mute {
+                ink = RED;
+            }
+        } else if active
             && detail == p.labels[i]
             && let Some((inputs, outputs)) = &ports.opened
         {
@@ -857,11 +871,22 @@ pub(super) fn channel(
     }
     let buttons_y = bottom - if short { 96. } else { 110. };
     let button_h = if short { 24. } else { 29. };
+    let history_height = history::height(r);
+    if history_height > 0. {
+        let scope = box_at(x + 9., top + size.header(), w - 18., history_height);
+        let source = p.inputs[i]
+            .as_deref()
+            .filter(|_| ports.opened.is_some_and(|(inputs, _)| inputs[i]));
+        history::show(ui, scope, i, source, peak, if ch.mute { RED } else { hue });
+        ui.interact(scope, ui.id().with(("history", i)), Sense::hover())
+            .on_hover_text("Niveau d’entrée sur 2,4 s · avant le volume et la coupure");
+    }
     Level {
         gain: &mut ch.gain,
         mute: ch.mute,
         peak,
         hue,
+        history_height,
     }
     .show(ui, r, ("gain", i), buttons_y);
     let pad = if w < 115. { 6. } else { 8. };
@@ -994,21 +1019,25 @@ pub(super) fn bus_row(
         fill(ui, header, 6, palette.button)
     }
     focus(ui, &hit, header);
-    if connected && peak > 0.001 {
-        fill(
-            ui,
-            box_at(header.left() - 3., header.center().y - 7., 2., 14.),
-            1,
-            hue,
-        );
-    }
-    left(
+    let active = connected && peak > 0.001;
+    let ink = if output.is_some() { hue } else { palette.soft };
+    let badge = Rect::from_center_size(header.left_center() + vec2(16., 1.), vec2(25., 19.));
+    fill(
         ui,
-        header.left() + 6.,
-        header.center().y,
+        badge,
+        5,
+        if active {
+            ink
+        } else {
+            ink.gamma_multiply(0.12)
+        },
+    );
+    ui.painter().text(
+        badge.center(),
+        Align2::CENTER_CENTER,
         BUS[i],
-        14.,
-        if output.is_some() { hue } else { palette.soft },
+        semibold(ui, 12.),
+        if active { palette.dark } else { ink },
     );
     let name = header
         .shrink2(vec2(0., 1.))
@@ -1025,13 +1054,12 @@ pub(super) fn bus_row(
             _ => palette.soft,
         },
     );
-    right(
-        ui,
-        header.right() - 6.,
-        header.center().y,
-        &db(bus.gain, current(ui).precision),
-        13.,
-        if bus.mute { RED } else { palette.soft },
+    ui.painter().text(
+        header.right_center() - vec2(6., 0.),
+        Align2::RIGHT_CENTER,
+        db(bus.gain, current(ui).precision),
+        semibold(ui, 13.),
+        if bus.mute { RED } else { ink },
     );
     let cy = (header.bottom() + r.bottom()) * 0.5;
     let slider = box_at(header.left() + 6., cy - 15., header.width() - 100., 21.);
@@ -1081,7 +1109,6 @@ pub fn master(
     available: &[String],
 ) -> bool {
     let palette = colors(ui);
-    fill(ui, r, 10, palette.panel);
     let x = r.left();
     let y = r.top();
     let w = r.width();
@@ -1093,6 +1120,7 @@ pub fn master(
     };
     let set = p.outputs[i].is_some();
     let active = set && available.contains(p.outputs[i].as_ref().unwrap());
+    studio::strip(ui, r, palette, hue, set, bus.mute);
     let size = StripSize::new(r);
     let hit = ui
         .interact(
@@ -1116,7 +1144,13 @@ pub fn master(
         fill(ui, box_at(x + 2., title_y - 7., 2., 14.), 1, hue);
     }
     if size == StripSize::BusOnly {
-        left(ui, x + 11., title_y, BUS[i], 16., hue);
+        ui.painter().text(
+            pos2(x + 11., title_y),
+            Align2::LEFT_CENTER,
+            BUS[i],
+            semibold(ui, 16.),
+            hue,
+        );
     } else {
         left(
             ui,
@@ -1141,6 +1175,7 @@ pub fn master(
         mute: bus.mute,
         peak,
         hue: if set { hue } else { palette.soft },
+        history_height: 0.,
     }
     .show(ui, r, ("busgain", i), buttons_y);
     let bw = (w - 21.) / 2.;
@@ -1266,6 +1301,33 @@ mod tests {
                     panic!("missing meter mesh")
                 };
                 assert_eq!(actual, &expected_mesh);
+            }
+        }
+    }
+
+    #[test]
+    fn gain_readout_fits_the_smallest_and_largest_strips() {
+        let ctx = Context::default();
+        install(&ctx, Preferences::default());
+        for height in [23., 35., 44.] {
+            let rect = box_at(16., 16., 108., height);
+            for value in [-60., -59.9, 0., 12.] {
+                let output = ctx.run(RawInput::default(), |ctx| {
+                    CentralPanel::default().show(ctx, |ui| {
+                        studio::readout(ui, rect, &db(value, Precision::Tenth), RED);
+                    });
+                });
+                let text = output
+                    .shapes
+                    .iter()
+                    .find_map(|s| match &s.shape {
+                        Shape::Text(t) => Some(t),
+                        _ => None,
+                    })
+                    .unwrap();
+                assert!(text.galley.text().ends_with("dB"));
+                assert!(!text.galley.elided);
+                assert!(rect.contains_rect(Rect::from_min_size(text.pos, text.galley.size())));
             }
         }
     }

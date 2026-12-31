@@ -13,6 +13,7 @@ mod desktop;
 mod dialog;
 mod first_mix;
 mod grid;
+mod header;
 mod login;
 mod pilot;
 mod profiles;
@@ -420,176 +421,54 @@ impl Console {
     }
 
     fn header(&mut self, ui: &mut Ui, r: Rect) {
-        let palette = settings::colors(ui);
-        let y = r.center().y;
-        let rx = r.right() - 22.;
-        let (height, gap, profile_w, save_w, start_w) = if r.width() < 1250. {
-            (27., 8., 90., 105., 138.)
-        } else {
-            (32., 12., 110., 117., 158.)
-        };
-        let start = box_at(rx - start_w, y - 19., start_w, 38.);
-        let save = box_at(start.left() - gap - save_w, y - 19., save_w, 38.);
-        let profile = box_at(save.left() - gap - profile_w, y - 19., profile_w, 38.);
-        let size = self.logo.size_vec2();
-        // Below 1120 pt keep the mark from logo.svg and give the tabs the wordmark's space.
-        let crop = if r.width() < 1120. { 82. / 398. } else { 1. };
-        let logo = box_at(
-            r.left() + 22.,
-            y - height / 2.,
-            height * size.x / size.y * crop,
-            height,
-        )
-        .round_to_pixels(ui.ctx().pixels_per_point());
-        ui.put(
-            logo,
-            Image::new(&self.logo)
-                .uv(box_at(0., 0., crop, 1.))
-                .maintain_aspect_ratio(false)
-                .fit_to_exact_size(logo.size())
-                .alt_text("RustMeeter"),
-        )
-        .on_hover_text(concat!(
-            "RustMeeter ",
-            env!("CARGO_PKG_VERSION"),
-            "  ·  Mixeur stéréo"
-        ));
-        let mut tx = logo.right() + 2. * gap;
-        let driver_title = if self.enumeration_error.is_some() {
-            format!("Pilote –/{}", endpoints::NAMES.len())
-        } else {
-            format!(
-                "Pilote {}/{}",
-                self.devices.inventory.detected(),
-                endpoints::NAMES.len()
-            )
-        };
-        let tabs = Page::TABS;
-        let available = profile.left() - gap - tx;
-        let extra = available - tabs.iter().map(|t| t.2).sum::<f32>();
-        let show_status = extra >= 96.;
-        let padding = ((extra - if show_status { 96. } else { 0. }) / tabs.len() as f32).min(12.);
-        for (i, (page, title, width)) in tabs.into_iter().enumerate() {
-            let title = if page == Page::Driver {
-                driver_title.as_str()
-            } else {
-                title
-            };
-            let rect = box_at(tx, r.top(), width + padding, r.height());
-            tx = rect.right();
-            let response = ui
-                .interact(rect, ui.id().with(("page", i)), Sense::click())
-                .on_hover_cursor(CursorIcon::PointingHand);
-            response.widget_info(|| {
-                WidgetInfo::selected(WidgetType::SelectableLabel, true, self.page == page, title)
-            });
-            if response.clicked() {
-                self.page = page;
-                if page == Page::Applications {
-                    self.applications.open(None);
-                }
-                if page == Page::Driver && self.engine.is_none() {
-                    self.refresh();
-                }
-                self.message.clear()
-            }
-            let active = self.page == page;
-            let tab = Rect::from_center_size(rect.center(), vec2(rect.width() - 4., 40.));
-            navigation(ui, &response, tab, active, true);
-            ui.painter().text(
-                rect.center(),
-                Align2::CENTER_CENTER,
-                title,
-                if active {
-                    semibold(ui, 14.)
-                } else {
-                    FontId::proportional(14.)
-                },
-                if page == Page::Voice && self.mix.voice.enabled {
-                    palette.secondary
-                } else if active || response.hovered() {
-                    TEXT
-                } else if page == Page::Driver && !self.devices.inventory.complete() {
-                    AMBER
-                } else {
-                    palette.soft
-                },
-            );
-        }
-        let dirty = self.session.dirty(&self.mix);
         let running = self.engine.is_some();
         let pending = self.login.audio_pending();
-        if button(
+        let actions = header::show(
             ui,
-            "power",
-            start,
-            if running {
-                "Arrêter le mix"
-            } else if pending {
-                "Annuler"
-            } else {
-                "Démarrer le mix"
+            r,
+            header::State {
+                logo: &self.logo,
+                page: self.page,
+                profile: &self.mix.name,
+                detected: self
+                    .enumeration_error
+                    .is_none()
+                    .then(|| self.devices.inventory.detected()),
+                voice: self.mix.voice.enabled,
+                dirty: self.session.dirty(&self.mix),
+                running,
+                pending,
+                shortcuts: !self.other_dialog_open() && !self.updates.dialog,
             },
-            if running { RED } else { ACTION },
-            true,
-        ) {
+        );
+        if let Some(page) = actions.page {
+            self.page = page;
+            if page == Page::Applications {
+                self.applications.open(None);
+            }
+            if page == Page::Driver && !running {
+                self.refresh();
+            }
+            self.message.clear();
+        }
+        if actions.power {
             self.login.cancel_audio();
             if running {
                 self.engine = None;
-                self.message.clear()
+                self.message.clear();
             } else if !pending {
                 self.refresh();
-                self.confirm_start = true
+                self.confirm_start = true;
             }
         }
-        let shortcuts = !self.other_dialog_open() && !self.updates.dialog;
-        let open = profiles::open_button(ui, profile, &self.mix.name)
-            || (shortcuts
-                && ui.input_mut(|i| i.consume_key(Modifiers::CTRL | Modifiers::SHIFT, Key::S)));
-        let save_session = button_response(
-            ui, "save", save, if dirty { "Enregistrer *" } else { "Enregistrer" }, TEXT, false,
-        )
-        .on_hover_text("Enregistrer la session maintenant (Ctrl+S). L’astérisque indique une sauvegarde en attente. Pour garder une copie, ouvre Profils.")
-        .clicked() || (shortcuts && ui.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::S)));
-        if open {
+        if actions.open {
             self.profiles = Some(profiles::Dialog::open());
-        } else if save_session {
+        } else if actions.save {
             self.message = match self.session.save(&self.mix) {
                 Ok(()) => "Session enregistrée.".into(),
                 Err(e) => e,
             };
         }
-        if show_status {
-            let at = (tx + profile.left()) * 0.5 - 36.;
-            ui.painter().circle_filled(
-                pos2(at, y),
-                3.7,
-                if running {
-                    palette.primary
-                } else {
-                    palette.soft
-                },
-            );
-            left(
-                ui,
-                at + 11.,
-                y,
-                if running {
-                    "En direct"
-                } else if pending {
-                    "En attente"
-                } else {
-                    "En veille"
-                },
-                14.,
-                if running {
-                    palette.primary
-                } else {
-                    palette.soft
-                },
-            );
-        }
-        rule(ui, r.left(), r.right(), r.bottom());
     }
 
     fn driver(&mut self, ui: &mut Ui, r: Rect) {
