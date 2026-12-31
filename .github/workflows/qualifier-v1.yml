@@ -1,10 +1,10 @@
-name: Qualification Windows de RustMeeter 1.0.1
+name: Qualification Windows de RustMeeter 1.1.0
 
 on:
   workflow_dispatch:
     inputs:
       verified_sha256:
-        description: SHA-256 du paquet 1.0.1 contrôlé avant les essais
+        description: SHA-256 du paquet 1.1.0 contrôlé avant les essais
         required: true
         type: string
 
@@ -28,9 +28,9 @@ jobs:
     env:
       MODE: ${{ matrix.mode }}
       EXPECTED: ${{ inputs.verified_sha256 }}
-      CANDIDATE: 'RustMeeter-1.0.1-windows-x64-setup.exe'
-      REVISION: 'cd977c892ceeb7fa52d2a739dd6c56274fe4d355'
-      SETUP_SHA256: '050b9c95c6651193956ae0dc2dab493631297cff1c943642c1335c9ae38b9ec6'
+      CANDIDATE: 'RustMeeter-1.1.0-windows-x64-setup.exe'
+      REVISION: '56f4cfc67518e08a4e064c726d2d6e5187703b70'
+      SETUP_SHA256: 'ab35413ca8c00902b7f29c60b1a4fc174f3ccc524cede68f97d0fe72ed96940e'
     steps:
       - name: Vérifier les sources et le banc sans identifiants
         run: |
@@ -57,7 +57,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $releases = gh api "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" | ConvertFrom-Json
           if ($LASTEXITCODE) { throw 'Brouillon inaccessible.' }
-          $draft = @($releases | Where-Object tag_name -CEQ 'v1.0.1')
+          $draft = @($releases | Where-Object tag_name -CEQ 'v1.1.0')
           if ($draft.Count -ne 1 -or !$draft[0].draft -or $draft[0].prerelease -or
               $draft[0].target_commitish -cne $env:REVISION) { throw 'Origine du paquet incorrecte.' }
           $asset = @($draft[0].assets | Where-Object name -CEQ $env:CANDIDATE)
@@ -75,15 +75,15 @@ jobs:
             App = 'rustmeeter'
             Mode = $env:MODE
             Package = Join-Path $env:RUNNER_TEMP $env:CANDIDATE
-            Version = '1.0.1'
+            Version = '1.1.0'
             Sha256 = $env:EXPECTED
-            ExeSha256 = '22847a9c955cce4b691a70e9c3a757497e921f76be622dcec7f5ebbe00f9d97e'
+            ExeSha256 = '155278546a0e11b78d946f6bc1040d9088559ba2bba9be773cbe3457a5db6777'
           }
           if ($env:MODE -ceq 'upgrade') {
-            $params.PreviousPackage = Join-Path $env:RUNNER_TEMP 'RustMeeter-1.0.0-windows-x64-setup.exe'
-            $params.PreviousVersion = '1.0.0'
-            $params.PreviousSha256 = '59c8b6fe515976ad21bce2145b930476a3758ec7c96c608774eb41d1e088d566'
+            $params.PreviousPackage = Join-Path $env:RUNNER_TEMP 'RustMeeter-1.0.1-windows-x64-setup.exe'
+            $params.PreviousVersion = '1.0.1'
+            $params.PreviousSha256 = '050b9c95c6651193956ae0dc2dab493631297cff1c943642c1335c9ae38b9ec6'
             if (Test-Path -LiteralPath $params.PreviousPackage) { throw 'Destination occupée.' }
-            Invoke-WebRequest -Uri 'https://github.com/devnsanchez/RustMeeter/releases/download/v1.0.0/RustMeeter-1.0.0-windows-x64-setup.exe' -OutFile $params.PreviousPackage -MaximumRetryCount 2
+            Invoke-WebRequest -Uri 'https://github.com/devnsanchez/RustMeeter/releases/download/v1.0.1/RustMeeter-1.0.1-windows-x64-setup.exe' -OutFile $params.PreviousPackage -MaximumRetryCount 2
           }
           & ./.github/qualifier-v1.ps1 @params
