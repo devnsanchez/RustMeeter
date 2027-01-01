@@ -31,14 +31,14 @@ if (!$IsWindows -or ![Environment]::Is64BitProcess -or
 # Ne jamais laisser un chemin ou un condensat de workflow choisir à lui seul un EXE.
 $case = @{
     Name='RustMeeter'; Binary='RustMeeter.exe'; Data='Programs\RustMeeter'; Arp='RustMeeter'
-    Old='1.0.1'; Baseline='050b9c95c6651193956ae0dc2dab493631297cff1c943642c1335c9ae38b9ec6'
-    PreviousExe='22847a9c955cce4b691a70e9c3a757497e921f76be622dcec7f5ebbe00f9d97e'
-    Setup='ab35413ca8c00902b7f29c60b1a4fc174f3ccc524cede68f97d0fe72ed96940e'
-    Exe='155278546a0e11b78d946f6bc1040d9088559ba2bba9be773cbe3457a5db6777'
+    Old='1.1.0'; Baseline='ab35413ca8c00902b7f29c60b1a4fc174f3ccc524cede68f97d0fe72ed96940e'
+    PreviousExe='155278546a0e11b78d946f6bc1040d9088559ba2bba9be773cbe3457a5db6777'
+    Setup='3ea24891ac1b7e04368dca593a171a2a3ed79da48795ac0f8863ccd4556c06be'
+    Exe='4992d7501bec98f256e9640ed705a5a9d160521dc9a723f47ae4fb82b9272528'
 }
 $upgrade = $Mode -eq 'upgrade'
 $msi = $case.ContainsKey('Upgrade')
-if ($Version -cne '1.1.0' -or $Sha256 -ne $case.Setup -or $ExeSha256 -ne $case.Exe -or
+if ($Version -cne '1.2.0' -or $Sha256 -ne $case.Setup -or $ExeSha256 -ne $case.Exe -or
     $case.Setup -cnotmatch '^[a-f0-9]{64}$' -or $case.Exe -cnotmatch '^[a-f0-9]{64}$') {
     throw 'Version ou empreinte hors du périmètre validé.'
 }
