@@ -6,7 +6,9 @@ use crate::{
     tray::{Event, Tray},
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use windows_sys::Win32::UI::WindowsAndMessaging::{IsWindowVisible, SW_HIDE, ShowWindow};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    IsWindowVisible, SW_HIDE, SW_SHOWMINNOACTIVE, ShowWindow,
+};
 
 #[derive(Default)]
 pub(super) struct Desktop {
@@ -34,9 +36,6 @@ impl Desktop {
     }
 
     fn hide(&mut self) {
-        if let Some(tray) = &self.tray {
-            tray.schedule_hidden_updates();
-        }
         // Both hide and restore use Win32, so winit's cached visibility does
         // not swallow subsequent transitions after a second launch.
         unsafe { ShowWindow(self.hwnd as _, SW_HIDE) };
@@ -62,6 +61,7 @@ impl Drop for Desktop {
 #[derive(Debug, PartialEq)]
 enum Close {
     Hide,
+    Minimize,
     Ask,
     Exit,
 }
@@ -72,8 +72,12 @@ fn close_action(
     icon_ready: bool,
 ) -> Close {
     if !explicit_quit && preferences.close_to_tray {
-        // Never vanish if Explorer cannot show the tray icon.
-        if icon_ready { Close::Hide } else { Close::Ask }
+        // The user requested background operation, even during a shell outage.
+        if icon_ready {
+            Close::Hide
+        } else {
+            Close::Minimize
+        }
     } else if preferences.confirm_close {
         Close::Ask
     } else {
@@ -86,7 +90,9 @@ impl Console {
         self.settings.tray_error = None;
         if !hidden && !self.settings.prefs.close_to_tray {
             self.desktop.tray = None;
-        } else if self.desktop.tray.is_none() {
+        } else if let Some(tray) = &mut self.desktop.tray {
+            tray.refresh();
+        } else {
             let maximize = self.settings.prefs.maximize;
             match Tray::new(self.desktop.hwnd, ctx.clone(), hidden.then_some(maximize)) {
                 Ok(icon) => {
@@ -131,27 +137,47 @@ impl Console {
         if self.closing {
             return;
         }
-        match self.desktop.tray.as_ref().and_then(Tray::poll) {
+        let close_requested = ctx.input(|i| i.viewport().close_requested());
+        let closing_to_tray = close_requested && self.settings.prefs.close_to_tray;
+        let hidden = self.desktop.hidden();
+        let event = self
+            .desktop
+            .tray
+            .as_mut()
+            .and_then(|tray| tray.poll(hidden, closing_to_tray));
+        match event {
             Some(Event::Quit) => {
                 self.quit(ctx);
                 return;
             }
-            Some(Event::Unavailable) => {
-                self.desktop.tray = None;
-                self.settings.tray_error =
-                    Some("L’icône Windows est indisponible. Réessaie dans Paramètres.".into());
-                self.message = self.settings.tray_error.clone().unwrap_or_default();
-            }
             Some(Event::Open) if !self.settings.prefs.close_to_tray => {
                 // Starting hidden and hiding on close are independent choices.
                 self.desktop.tray = None;
+                self.settings.tray_error = None;
             }
             Some(Event::Open) | None => {}
         }
-        if !ctx.input(|i| i.viewport().close_requested()) {
+        if closing_to_tray && self.desktop.tray.is_none() {
+            self.configure_tray(ctx, false);
+        }
+        if let Some(tray) = &self.desktop.tray {
+            if tray.ready() {
+                self.settings.tray_error = None;
+            } else if self.settings.tray_error.is_none() {
+                self.settings.tray_error =
+                    Some("RustMeeter réessaie automatiquement de rétablir l’icône Windows.".into());
+            }
+        }
+        if !close_requested {
             return;
         }
-        let action = close_action(false, self.settings.prefs, self.desktop.tray.is_some());
+        let can_hide = closing_to_tray
+            && self
+                .desktop
+                .tray
+                .as_ref()
+                .is_some_and(|tray| tray.schedule_hidden_updates() && tray.ready());
+        let action = close_action(false, self.settings.prefs, can_hide);
         if action != Close::Exit {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
         }
@@ -159,6 +185,14 @@ impl Console {
             Close::Hide => {
                 self.confirm_close = false;
                 self.desktop.hide();
+            }
+            Close::Minimize => {
+                self.confirm_close = false;
+                if self.desktop.hwnd != 0 {
+                    unsafe { ShowWindow(self.desktop.hwnd as _, SW_SHOWMINNOACTIVE) };
+                } else {
+                    ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
+                }
             }
             Close::Ask => self.confirm_close = true,
             Close::Exit => {
@@ -204,10 +238,13 @@ mod tests {
     fn closing_hides_only_with_a_working_icon_and_quit_always_bypasses_hide() {
         let mut p = settings::Preferences::default();
         assert_eq!(close_action(false, p, true), Close::Hide);
-        assert_eq!(close_action(false, p, false), Close::Ask);
+        assert_eq!(close_action(false, p, false), Close::Minimize);
         assert_eq!(close_action(true, p, true), Close::Exit);
+        assert_eq!(close_action(true, p, false), Close::Exit);
         p.confirm_close = true;
         assert_eq!(close_action(false, p, true), Close::Hide);
+        assert_eq!(close_action(false, p, false), Close::Minimize);
+        assert_eq!(close_action(true, p, false), Close::Ask);
         assert_eq!(close_action(true, p, true), Close::Ask);
         p.close_to_tray = false;
         assert_eq!(close_action(false, p, false), Close::Ask);

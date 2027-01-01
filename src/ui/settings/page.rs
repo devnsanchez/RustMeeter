@@ -419,7 +419,7 @@ impl Settings {
                 ui,
                 tray,
                 tray_title,
-                "Icône indisponible. La fenêtre restera accessible.",
+                "Icône indisponible. La croix réduit la fenêtre et garde le mix actif.",
             );
             ui.interact(
                 tray.with_max_x(tray.right() - 208.),

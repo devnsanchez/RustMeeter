@@ -43,7 +43,7 @@ La page **Voix** distingue la veille, une sortie fermée et un envoi autorisé. 
 ## Installation
 
 1. **Choisissez le mode de fonctionnement** dans le tableau ci-dessous. Pour séparer les applications ou utiliser le micro virtuel, installez [Synchronous Audio Router 0.14.0 pour Windows x64](https://github.com/eiz/SynchronousAudioRouter/releases/tag/v0.14.0) avec le fichier `SynchronousAudioRouter-0.14.0.433-x64.msi` de l’éditeur.
-2. **Installez RustMeeter**. Si la console est ouverte, attendez la fin du mix et choisissez **Quitter RustMeeter** dans la zone de notification. Ouvrez ensuite `RustMeeter-1.2.0-windows-x64-setup.exe`. Une nouvelle installation utilise `%LOCALAPPDATA%\Programs\RustMeeter`. Une mise à jour conserve le dossier de l’installation existante pour retrouver les profils, les réglages, la session et le démarrage Windows. Ouvrez **RustMeeter** depuis le menu Démarrer. Le pilote SAR est facultatif et s’installe séparément. RustApps fournit RustPilot pour les mises à jour groupées.
+2. **Installez RustMeeter**. Si la console est ouverte, attendez la fin du mix et choisissez **Quitter RustMeeter** dans la zone de notification. Ouvrez ensuite `RustMeeter-1.2.1-windows-x64-setup.exe`. Une nouvelle installation utilise `%LOCALAPPDATA%\Programs\RustMeeter`. Une mise à jour conserve le dossier de l’installation existante pour retrouver les profils, les réglages, la session et le démarrage Windows. Ouvrez **RustMeeter** depuis le menu Démarrer. Le pilote SAR est facultatif et s’installe séparément. RustApps fournit RustPilot pour les mises à jour groupées.
 3. Baissez le volume d’écoute et libérez les périphériques que d’autres logiciels utilisent en exclusivité. Sans session enregistrée, le mix reste **En veille**. Dès qu’une session valide existe, RustMeeter démarre le mix à chaque lancement, y compris depuis le menu Démarrer. La première entrée est coupée et les effets vocaux sont désactivés à la reprise.
 
 | Mode | Matériel et logiciel | Possibilités |
@@ -158,7 +158,7 @@ Ouvrez **Paramètres** dans la barre du haut. RustMeeter enregistre automatiquem
 
 **Annuler la modification** revient au dernier réglage enregistré dans `Preferences.json`. **Réinitialiser…** rétablit les préférences d’origine après confirmation. Ces deux actions préservent le démarrage avec Windows, le mix, les commandes MIDI et la disposition de la grille.
 
-Par défaut, la **croix** masque la fenêtre dans la zone de notification de Windows. Le mix et le contrôleur restent actifs. Cliquez sur l’icône près de l’horloge ou relancez RustMeeter pour retrouver la même console. Pour arrêter l’application, faites un clic droit sur l’icône puis choisissez **Quitter RustMeeter**. Si vous désactivez **Fermer dans la zone de notification**, la croix quitte l’application.
+Par défaut, la **croix** masque la fenêtre dans la zone de notification de Windows. Le mix et le contrôleur restent actifs. Cliquez sur l’icône près de l’horloge ou relancez RustMeeter pour retrouver la même console. Si l’icône manque, RustMeeter essaie de la recréer. Si Windows ne répond pas, la croix réduit la console dans la barre des tâches et le mix continue. Pour arrêter l’application, choisissez **Quitter RustMeeter** dans le menu de l’icône ou dans **Paramètres → Démarrage**. Si vous désactivez **Fermer dans la zone de notification**, la croix quitte l’application.
 
 En cas d’erreur d’écriture, vérifiez que le dossier autorise les modifications puis cliquez sur **Réessayer l’enregistrement**. Si le fichier est illisible, RustMeeter utilise ses valeurs par défaut et attend votre choix avant de remplacer le fichier.
 
@@ -255,7 +255,7 @@ Dans **Profils**, **Dernière session** recharge la session enregistrée et **Pr
 
 **Démarrage facultatif avec Windows.** Testez et enregistrez une session fonctionnelle, puis activez **Paramètres → Démarrage → Démarrer avec Windows**. Cette option détecte, crée ou retire le raccourci `RustMeeter.lnk` du dossier Démarrage de votre compte. Il vise cette installation avec l’argument `--autostart`. Un raccourci vers un autre programme ou utilisant d’autres arguments est conservé.
 
-**Démarrer dans la zone de notification** est activé par défaut. À l’ouverture de session, RustMeeter démarre sans afficher la fenêtre. Cliquez sur l’icône près de l’horloge ou ouvrez le programme manuellement pour afficher la console. Vous pouvez choisir séparément ce que fait la croix. Si Windows ne peut pas afficher l’icône après une courte attente, la fenêtre apparaît pour que la console reste accessible.
+**Démarrer dans la zone de notification** est activé par défaut. À l’ouverture de session, RustMeeter démarre sans afficher la fenêtre. Cliquez sur l’icône près de l’horloge ou ouvrez le programme manuellement pour afficher la console. Vous pouvez choisir séparément ce que fait la croix. Si Windows ne peut pas afficher l’icône après 15 secondes de tentatives, la console reste accessible depuis la barre des tâches. RustMeeter continue à réessayer en arrière-plan.
 
 **Démarrer le mix automatiquement** est activé par défaut dans **Paramètres → Démarrage**. Désactivez cette option pour ouvrir RustMeeter en veille. **Arrêter le mix** le coupe jusqu’au prochain lancement. Rouvrir la fenêtre depuis la zone de notification conserve l’état du mix en cours.
 

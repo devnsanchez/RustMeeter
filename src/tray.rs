@@ -23,12 +23,53 @@ const ICON_ID: u32 = 1;
 const KEY_SELECT: u32 = NIN_SELECT | NINF_KEY;
 const OPEN: i32 = 1;
 const QUIT: i32 = 2;
+const RETRY_DELAY: Duration = Duration::from_secs(2);
+const HIDDEN_GRACE: Duration = Duration::from_secs(15);
+const CHECK_INTERVAL: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Event {
     Open,
     Quit,
-    Unavailable,
+}
+
+// Keep the window subclass alive across shell restarts. A working callback
+// alone does not mean the shell still has our icon.
+struct Registration {
+    missing_since: Option<Instant>,
+    next_check: Instant,
+}
+
+impl Registration {
+    fn new(now: Instant) -> Self {
+        Self {
+            missing_since: Some(now),
+            next_check: now,
+        }
+    }
+
+    fn due(&self, now: Instant, hidden: bool) -> bool {
+        (hidden || self.missing_since.is_some()) && now >= self.next_check
+    }
+
+    fn record(&mut self, now: Instant, success: bool) {
+        self.next_check = if success {
+            self.missing_since = None;
+            now + CHECK_INTERVAL
+        } else {
+            let deadline = *self.missing_since.get_or_insert(now) + HIDDEN_GRACE;
+            if now < deadline {
+                (now + RETRY_DELAY).min(deadline)
+            } else {
+                now + CHECK_INTERVAL
+            }
+        };
+    }
+
+    fn timed_out(&self, now: Instant) -> bool {
+        self.missing_since
+            .is_some_and(|since| now >= since + HIDDEN_GRACE)
+    }
 }
 
 struct State {
@@ -38,12 +79,13 @@ struct State {
     attached: Cell<bool>,
     // Some(maximize) while waiting for the first explicit open at sign-in.
     deferred_show: Cell<Option<bool>>,
-    icon_retry: Cell<Option<Instant>>,
+    shell_changed: Cell<bool>,
 }
 
 pub(crate) struct Tray {
     hwnd: HWND,
     state: Rc<State>,
+    registration: Registration,
 }
 
 impl Tray {
@@ -68,7 +110,7 @@ impl Tray {
             pending: Cell::new(None),
             attached: Cell::new(true),
             deferred_show: Cell::new(deferred_show),
-            icon_retry: Cell::new(None),
+            shell_changed: Cell::new(false),
         });
         // The subclass owns one reference until detach, even if Windows
         // destroys the window before eframe drops the application.
@@ -78,13 +120,15 @@ impl Tray {
             unsafe { drop(Rc::from_raw(data)) };
             return Err("Impossible de recevoir les commandes de l’icône Windows.".into());
         }
-        let tray = Self { hwnd, state };
+        let mut tray = Self {
+            hwnd,
+            state,
+            registration: Registration::new(Instant::now()),
+        };
         if deferred_show.is_some() && !tray.schedule_hidden_updates() {
             return Err("Impossible de démarrer la console en arrière-plan.".into());
         }
-        if !add_icon(hwnd) && !tray.state.wait_for_shell() {
-            return Err("Impossible d’afficher l’icône dans la zone de notification.".into());
-        }
+        tray.refresh();
         Ok(tray)
     }
 
@@ -95,7 +139,7 @@ impl Tray {
     }
 
     pub(crate) fn notify_update(&self, version: &str) -> bool {
-        if !self.state.attached.get() || self.state.icon_retry.get().is_some() {
+        if !self.ready() {
             return false;
         }
         let notice = update_notice(self.hwnd, version);
@@ -103,37 +147,53 @@ impl Tray {
         unsafe { Shell_NotifyIconW(NIM_MODIFY, &notice) != 0 }
     }
 
-    pub(crate) fn poll(&self) -> Option<Event> {
-        if let Some(deadline) = self.state.icon_retry.get() {
-            if Instant::now() >= deadline {
-                self.state.icon_retry.set(None);
-                if !add_icon(self.hwnd) {
-                    self.state.reveal(self.hwnd, Event::Unavailable);
-                }
-            } else {
-                self.state
-                    .ctx
-                    .request_repaint_after(deadline.saturating_duration_since(Instant::now()));
-            }
+    pub(crate) fn ready(&self) -> bool {
+        self.state.attached.get()
+            && !self.state.shell_changed.get()
+            && self.registration.missing_since.is_none()
+    }
+
+    pub(crate) fn refresh(&mut self) {
+        let check_existing = self.ready();
+        self.state.shell_changed.set(false);
+        let success = self.state.attached.get()
+            && ensure_icon(
+                self.hwnd,
+                check_existing,
+                load_icon,
+                |command, icon| unsafe { Shell_NotifyIconW(command, icon) != 0 },
+            );
+        self.registration.record(Instant::now(), success);
+    }
+
+    pub(crate) fn poll(&mut self, hidden: bool, closing_to_tray: bool) -> Option<Event> {
+        if closing_to_tray
+            || self.state.shell_changed.get()
+            || self.registration.due(Instant::now(), hidden)
+        {
+            self.refresh();
         }
-        self.state.pending.take()
+        if !self.ready() {
+            self.state.ctx.request_repaint_after(
+                self.registration
+                    .next_check
+                    .saturating_duration_since(Instant::now()),
+            );
+        }
+        if let Some(event) = self.state.pending.take() {
+            return Some(event);
+        }
+        if hidden && self.registration.timed_out(Instant::now()) && self.state.attached.get() {
+            // Avoid stranding the mixer or taking focus during a shell outage.
+            self.state.deferred_show.set(None);
+            unsafe { ShowWindow(self.hwnd, SW_SHOWMINNOACTIVE) };
+            return Some(Event::Open);
+        }
+        None
     }
 }
 
 impl State {
-    // The sign-in shortcut may run before Explorer creates its taskbar.
-    // TaskbarCreated normally arrives first. Never leave a window lost if it doesn't.
-    fn wait_for_shell(&self) -> bool {
-        if self.deferred_show.get().is_none() {
-            return false;
-        }
-        if self.icon_retry.get().is_none() {
-            self.icon_retry
-                .set(Some(Instant::now() + Duration::from_secs(15)));
-        }
-        true
-    }
-
     fn reveal(&self, hwnd: HWND, event: Event) {
         if event != Event::Open || self.pending.get().is_none() {
             self.pending.set(Some(event));
@@ -197,29 +257,47 @@ fn update_notice(hwnd: HWND, version: &str) -> NOTIFYICONDATAW {
     }
 }
 
-fn add_icon(hwnd: HWND) -> bool {
-    let mut icon = identity(hwnd);
-    icon.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP;
-    icon.uCallbackMessage = CALLBACK;
-    icon.szTip = shell_text(&format!("{} · Ouvrir la console", crate::APP_VERSION));
+fn load_icon() -> HICON {
     // Resource 1 in RustMeeter.rc. LR_SHARED keeps ownership with Windows.
     unsafe {
-        icon.hIcon = LoadImageW(
+        LoadImageW(
             GetModuleHandleW(ptr::null()),
             ptr::without_provenance(1),
             IMAGE_ICON,
             GetSystemMetrics(SM_CXSMICON),
             GetSystemMetrics(SM_CYSMICON),
             LR_SHARED,
-        );
-        if icon.hIcon.is_null()
-            || (Shell_NotifyIconW(NIM_ADD, &icon) == 0 && Shell_NotifyIconW(NIM_MODIFY, &icon) == 0)
-        {
-            return false;
-        }
-        icon.Anonymous.uVersion = NOTIFYICON_VERSION_4;
-        Shell_NotifyIconW(NIM_SETVERSION, &icon) != 0
+        )
     }
+}
+
+fn ensure_icon(
+    hwnd: HWND,
+    check_existing: bool,
+    load: impl FnOnce() -> HICON,
+    mut notify: impl FnMut(u32, &NOTIFYICONDATAW) -> bool,
+) -> bool {
+    let mut icon = identity(hwnd);
+    icon.uCallbackMessage = CALLBACK;
+    // Probe the same HWND and ID without replacing the image or sending a balloon.
+    icon.uFlags = NIF_MESSAGE;
+    if check_existing && notify(NIM_MODIFY, &icon) {
+        return true;
+    }
+    icon.uFlags |= NIF_ICON | NIF_TIP | NIF_SHOWTIP;
+    icon.szTip = shell_text(&format!("{} · Ouvrir la console", crate::APP_VERSION));
+    icon.hIcon = load();
+    if icon.hIcon.is_null() || (!notify(NIM_ADD, &icon) && !notify(NIM_MODIFY, &icon)) {
+        return false;
+    }
+    icon.Anonymous.uVersion = NOTIFYICON_VERSION_4;
+    if !notify(NIM_SETVERSION, &icon) {
+        return false;
+    }
+    // Some shells acknowledge ADD and SETVERSION even if they discarded
+    // the icon. Confirm the callback before making the mixer inaccessible.
+    icon.uFlags = NIF_MESSAGE;
+    notify(NIM_MODIFY, &icon)
 }
 
 pub(crate) fn restore(hwnd: isize) {
@@ -342,7 +420,7 @@ unsafe extern "system" fn callback(
     }
     if message == WM_TIMER && wparam == HIDDEN_TIMER {
         unsafe {
-            if IsWindowVisible(hwnd) == 0 {
+            if IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 {
                 PostMessageW(hwnd, WM_PAINT, 0, 0);
             } else {
                 KillTimer(hwnd, HIDDEN_TIMER);
@@ -358,12 +436,10 @@ unsafe extern "system" fn callback(
         let event = if message == OPEN_CONSOLE {
             Some(Event::Open)
         } else if message == state.taskbar_created {
-            if add_icon(hwnd) {
-                state.icon_retry.set(None);
-                None
-            } else {
-                (!state.wait_for_shell()).then_some(Event::Unavailable)
-            }
+            // Defer shell calls until after this broadcast has returned.
+            state.shell_changed.set(true);
+            state.ctx.request_repaint();
+            None
         } else {
             match notification(wparam, lparam) {
                 Some(Notification::Open) => Some(Event::Open),
@@ -384,6 +460,112 @@ unsafe extern "system" fn callback(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shell_restart_retries_even_with_the_console_open() {
+        let start = Instant::now();
+        let mut icon = Registration::new(start);
+        icon.record(start, true);
+        assert!(!icon.due(start + CHECK_INTERVAL, false));
+        assert!(icon.due(start + CHECK_INTERVAL, true));
+
+        let lost = start + CHECK_INTERVAL;
+        icon.record(lost, false);
+        assert!(!icon.due(lost, true));
+        assert!(icon.due(lost + RETRY_DELAY, false));
+        icon.record(lost + RETRY_DELAY, true);
+        assert!(!icon.timed_out(lost + HIDDEN_GRACE));
+        assert!(!icon.due(lost + HIDDEN_GRACE, true));
+    }
+
+    #[test]
+    fn repeated_failures_do_not_postpone_access_or_stop_recovery() {
+        let start = Instant::now();
+        let mut icon = Registration::new(start);
+        let deadline = start + HIDDEN_GRACE;
+        for second in 0..15 {
+            let now = start + Duration::from_secs(second);
+            icon.record(now, false);
+            assert!(!icon.timed_out(now));
+        }
+        assert!(icon.due(deadline, true));
+        icon.record(deadline, false);
+        assert!(icon.timed_out(deadline));
+        assert!(!icon.due(deadline + RETRY_DELAY, false));
+        assert!(icon.due(deadline + CHECK_INTERVAL, false));
+        icon.record(deadline + CHECK_INTERVAL, true);
+        assert!(icon.missing_since.is_none());
+    }
+
+    #[test]
+    fn close_checks_the_callback_without_changing_a_working_icon() {
+        assert!(ensure_icon(
+            ptr::null_mut(),
+            true,
+            || panic!("unexpected reload"),
+            |cmd, data| {
+                assert_eq!(cmd, NIM_MODIFY);
+                assert_eq!(data.uID, ICON_ID);
+                assert_eq!(data.uFlags, NIF_MESSAGE);
+                assert_eq!(data.uCallbackMessage, CALLBACK);
+                true
+            }
+        ));
+    }
+
+    #[test]
+    fn lost_icon_is_recreated_and_partial_registration_is_repaired() {
+        let hwnd = ptr::dangling_mut();
+        let mut calls = Vec::new();
+        let restored = ensure_icon(hwnd, true, ptr::dangling_mut, |cmd, data| {
+            calls.push(cmd);
+            assert_eq!((data.hWnd, data.uID), (hwnd, ICON_ID));
+            if cmd == NIM_SETVERSION {
+                assert_eq!(unsafe { data.Anonymous.uVersion }, NOTIFYICON_VERSION_4);
+            }
+            calls.len() != 1
+        });
+        assert!(restored);
+        assert_eq!(calls, [NIM_MODIFY, NIM_ADD, NIM_SETVERSION, NIM_MODIFY]);
+
+        for version_accepted in [false, true] {
+            calls.clear();
+            let ready = ensure_icon(hwnd, false, ptr::dangling_mut, |cmd, data| {
+                calls.push(cmd);
+                assert_eq!(data.uFlags & NIF_ICON != 0, calls.len() <= 3);
+                cmd == NIM_MODIFY || (cmd == NIM_SETVERSION && version_accepted)
+            });
+            assert_eq!(ready, version_accepted);
+            let mut expected = vec![NIM_ADD, NIM_MODIFY, NIM_SETVERSION];
+            if version_accepted {
+                expected.push(NIM_MODIFY);
+            }
+            assert_eq!(calls, expected);
+        }
+    }
+
+    #[test]
+    fn a_shell_acknowledging_but_discarding_the_icon_cannot_hide_the_mixer() {
+        assert!(!ensure_icon(
+            ptr::null_mut(),
+            false,
+            ptr::dangling_mut,
+            |cmd, _| { matches!(cmd, NIM_ADD | NIM_SETVERSION) }
+        ));
+    }
+
+    #[test]
+    fn unavailable_shell_cannot_confirm_an_icon_through_setversion_alone() {
+        assert!(!ensure_icon(
+            ptr::null_mut(),
+            true,
+            ptr::dangling_mut,
+            |cmd, _| {
+                assert_ne!(cmd, NIM_SETVERSION);
+                false
+            }
+        ));
+    }
 
     #[test]
     fn update_notice_is_silent_and_opens_only_on_explicit_click() {
