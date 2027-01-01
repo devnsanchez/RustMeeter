@@ -12,6 +12,8 @@ RustMeeter is a Windows x64 audio mixer. Adjust the game and voice chat separate
 
 ## Follow the signal
 
+In 1.2.0 choose **Console → Raccourcis MIDI**. Hover over a mixer control and press a MIDI button or move a fader or knob. You can also switch to **Routage** or **Voix** while editing. Right-click a control to clear its binding. Conflicts require confirmation. Choose **Appliquer** to activate your changes or **Annuler** to discard them. The mixer keeps running while you assign MIDI CCs.
+
 In 1.1.0 the number above a fader shows its gain in dB. Tall strips also show 2.4 seconds of input levels, even while muted. RustMeeter only holds these readings in memory. It does not record audio.
 
 1. In the sample mix, **Jeux** (Games) goes to headphones on A1 and speakers on A2. Lowering its fader leaves the call level unchanged.

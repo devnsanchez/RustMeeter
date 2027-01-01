@@ -213,6 +213,11 @@ fn deck_strip(inputs: Rect, i: usize) -> Rect {
 
 impl Console {
     fn input_strip(&mut self, ui: &mut Ui, rect: Rect, i: usize) {
+        let mut surface = self
+            .shortcuts
+            .as_ref()
+            .map(|_| shortcuts::surface(ui, rect, ("input", i)));
+        let ui = surface.as_mut().unwrap_or(ui);
         match channel(
             ui,
             rect,
@@ -235,6 +240,31 @@ impl Console {
             }
             None => {}
         }
+        if let Some(editor) = &mut self.shortcuts {
+            editor.input(ui, i);
+        }
+    }
+
+    fn output_strip(&mut self, ui: &mut Ui, rect: Rect, i: usize, row: bool) {
+        let mut surface = self
+            .shortcuts
+            .as_ref()
+            .map(|_| shortcuts::surface(ui, rect, ("output", i)));
+        let ui = surface.as_mut().unwrap_or(ui);
+        let paint = if row { bus_row } else { master };
+        if paint(
+            ui,
+            rect,
+            i,
+            &mut self.mix,
+            self.output_levels[i],
+            &self.devices.outputs,
+        ) {
+            self.selected = Some((false, i));
+        }
+        if let Some(editor) = &mut self.shortcuts {
+            editor.output(ui, i);
+        }
     }
 
     pub(super) fn board(&mut self, ui: &mut Ui, r: Rect) {
@@ -255,24 +285,50 @@ impl Console {
                 palette.primary,
             );
         }
-        if self.settings.prefs.hints {
+        if self.shortcuts.is_some() {
             right(
                 ui,
-                split
-                    .map(|(inputs, _)| inputs.right())
-                    .unwrap_or(r.right() - 142.),
+                split.map_or(r.right(), |(inputs, _)| inputs.right()),
                 r.top() + 15.,
-                if split.is_some() {
-                    "Titre pour régler la piste   ·   Double-clic sur un fader pour revenir à 0 dB"
-                } else {
-                    "Clique sur le titre d’une piste pour la régler"
-                },
-                13.,
-                palette.soft,
+                "Survole une commande, puis utilise ton contrôleur MIDI",
+                14.,
+                ACTION,
             );
-        }
-        if editor::open_button(ui, box_at(r.right() - 124., r.top(), 124., 30.)) {
-            self.editor = Some(Editor::new(&self.grid));
+        } else {
+            let end = split.map_or(r.right() - 132., |(inputs, _)| inputs.right());
+            let shortcuts = box_at(end - 144., r.top(), 144., 30.);
+            if self.settings.prefs.hints {
+                right(
+                    ui,
+                    shortcuts.left() - 16.,
+                    r.top() + 15.,
+                    if split.is_some() {
+                        "Titre pour régler la piste   ·   Double-clic sur un fader pour revenir à 0 dB"
+                    } else {
+                        "Clique sur le titre d’une piste pour la régler"
+                    },
+                    13.,
+                    palette.soft,
+                );
+            }
+            if button_response(
+                ui,
+                "midi-shortcuts",
+                shortcuts,
+                "Raccourcis MIDI",
+                ACTION,
+                false,
+            )
+            .on_hover_text(
+                "Survole une commande, puis appuie sur un bouton ou déplace un curseur MIDI.",
+            )
+            .clicked()
+            {
+                self.start_shortcuts();
+            }
+            if editor::open_button(ui, box_at(r.right() - 124., r.top(), 124., 30.)) {
+                self.editor = Some(Editor::new(&self.grid));
+            }
         }
         if let Some((inputs, buses)) = split {
             ui.painter().text(
@@ -295,16 +351,7 @@ impl Console {
             }
             for i in 0..8 {
                 let row = box_at(buses.left(), buses.top() + h * i as f32, buses.width(), h);
-                if bus_row(
-                    ui,
-                    row,
-                    i,
-                    &mut self.mix,
-                    self.output_levels[i],
-                    &self.devices.outputs,
-                ) {
-                    self.selected = Some((false, i));
-                }
+                self.output_strip(ui, row, i, true);
             }
             return;
         }
@@ -320,7 +367,7 @@ impl Console {
                         if classic && row_index == 1 {
                             let y = ui.cursor().top() + 12.;
                             section(ui, area.left(), y, "Sorties", "8", palette.soft);
-                            if self.settings.prefs.hints {
+                            if self.settings.prefs.hints && self.shortcuts.is_none() {
                                 right(
                                     ui,
                                     area.right(),
@@ -341,16 +388,7 @@ impl Console {
                             match self.grid.cells[row_index * self.grid.columns + col] {
                                 Some(Strip::Input(i)) => self.input_strip(ui, rect, i),
                                 Some(Strip::Output(i)) => {
-                                    if master(
-                                        ui,
-                                        rect,
-                                        i,
-                                        &mut self.mix,
-                                        self.output_levels[i],
-                                        &self.devices.outputs,
-                                    ) {
-                                        self.selected = Some((false, i));
-                                    }
+                                    self.output_strip(ui, rect, i, false);
                                 }
                                 None => {
                                     ui.painter().rect_stroke(

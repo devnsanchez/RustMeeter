@@ -161,7 +161,7 @@ impl Volume {
                 };
                 (label, &p.inputs[i], c.gain, c.mute, false)
             }
-            Action::Master(i) => {
+            Action::Master(i) | Action::BusMute(i) => {
                 let b = p.buses[i];
                 (
                     format!("Sortie {}", BUS[i]),
@@ -171,7 +171,7 @@ impl Volume {
                     true,
                 )
             }
-            Action::Route(..) => return None,
+            Action::Route(..) | Action::Solo(_) | Action::BusMono(_) => return None,
         };
         let glyph = symbol(device.as_deref().unwrap_or(&label), output);
         let input = device

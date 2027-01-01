@@ -302,17 +302,24 @@ impl eframe::App for Console {
             self.output_levels = [0.; 8];
         }
         let hidden = self.desktop.hidden();
+        if hidden && self.shortcuts.is_some() {
+            self.finish_shortcuts(false);
+        }
         if !hidden {
             self.invalidate_startup_status(ctx);
             CentralPanel::default()
                 .frame(Frame::NONE.fill(before.colors().bg))
                 .show(ctx, |ui| {
                     let r = ui.max_rect();
-                    self.header(ui, box_at(r.left(), r.top(), r.width(), 67.));
                     let content = r
                         .shrink2(vec2(21., 0.))
                         .with_min_y(77.)
                         .with_max_y(r.bottom() - 58.);
+                    if self.shortcuts.is_some() {
+                        self.shortcut_page(ui, content);
+                        return;
+                    }
+                    self.header(ui, box_at(r.left(), r.top(), r.width(), 67.));
                     match self.page {
                         Page::Console => self.board(ui, content),
                         Page::Applications => self.applications.show(ui, content, &self.mix),

@@ -62,6 +62,8 @@ pub struct Profile {
     pub show_midi_volume: bool,
     #[serde(default = "limited")]
     pub show_midi_routes: bool,
+    #[serde(default)]
+    pub custom_bindings: bool,
     pub bindings: Vec<Binding>,
     pub labels: [String; 8],
     pub inputs: [Option<String>; 8],
@@ -86,6 +88,7 @@ impl Default for Profile {
             led_feedback: true,
             show_midi_volume: true,
             show_midi_routes: true,
+            custom_bindings: false,
             bindings: Vec::new(),
             labels: std::array::from_fn(|i| format!("Entrée {}", i + 1)),
             inputs: Default::default(),
@@ -140,8 +143,11 @@ impl Profile {
     }
 
     fn prepared(mut self) -> Self {
-        self.add_patou_mixes();
-        self.add_patou_voice();
+        // A free control in an edited profile can be an intentional deletion.
+        if !self.custom_bindings {
+            self.add_patou_mixes();
+            self.add_patou_voice();
+        }
         self.migrate_devices();
         self
     }
@@ -379,6 +385,32 @@ mod tests {
         }
         assert_eq!(p.bindings.len(), 42);
         assert_eq!(p.bindings.iter().filter_map(|b| b.led(&p)).count(), 26);
+    }
+
+    #[test]
+    fn custom_shortcuts_survive_reload_without_reclaiming_freed_controls() {
+        let mut legacy = serde_json::to_value(patou()).unwrap();
+        legacy.as_object_mut().unwrap().remove("custom_bindings");
+        let mut mix = serde_json::from_value::<Profile>(legacy)
+            .unwrap()
+            .prepared();
+        assert_eq!(mix.bindings.len(), 42);
+        mix.custom_bindings = true;
+        mix.inputs[2] = None;
+        mix.labels[2] = "Entrée 3".into();
+        mix.channels[2] = patou().channels[2];
+        mix.bindings
+            .retain(|b| !matches!(b.cc, 4 | 18 | 36 | 41 | 52 | 68));
+        mix.bindings[0].status = 182;
+        mix.bindings[0].cc = 104;
+        let reload = |p: &Profile| {
+            let saved = serde_json::to_vec(p).unwrap();
+            let restored: Profile = serde_json::from_slice(&saved).unwrap();
+            restored.prepared()
+        };
+        assert_eq!(reload(&mix), mix);
+        mix.bindings.clear();
+        assert_eq!(reload(&mix), mix);
     }
 
     #[test]

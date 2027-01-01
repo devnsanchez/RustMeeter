@@ -34,6 +34,15 @@ pub fn check(path: &Path, out: &Path) -> Result<(), String> {
             Action::Mute(i) => {
                 expected.channels[i].mute = profile.toggle_hardware || !expected.channels[i].mute
             }
+            Action::Solo(i) => {
+                expected.channels[i].solo = profile.toggle_hardware || !expected.channels[i].solo
+            }
+            Action::BusMute(i) => {
+                expected.buses[i].mute = profile.toggle_hardware || !expected.buses[i].mute
+            }
+            Action::BusMono(i) => {
+                expected.buses[i].mono = profile.toggle_hardware || !expected.buses[i].mono
+            }
             Action::Route(i, j) => {
                 expected.channels[i].routes[j] =
                     profile.toggle_hardware || !expected.channels[i].routes[j]
@@ -45,6 +54,9 @@ pub fn check(path: &Path, out: &Path) -> Result<(), String> {
         let feedback = b.led(&p);
         let active = match a {
             Action::Mute(i) => Some(expected.channels[i].mute),
+            Action::Solo(i) => Some(expected.channels[i].solo),
+            Action::BusMute(i) => Some(expected.buses[i].mute),
+            Action::BusMono(i) => Some(expected.buses[i].mono),
             Action::Route(i, j) => Some(expected.channels[i].routes[j]),
             Action::VoicePower(on) => Some(expected.voice.enabled == on),
             _ => None,
@@ -61,6 +73,9 @@ pub fn check(path: &Path, out: &Path) -> Result<(), String> {
             Action::Master(i) => expected.buses[i].gain = -60.,
             Action::Voice(i) => expected.voice.amounts[i] = 0,
             Action::Mute(i) if profile.toggle_hardware => expected.channels[i].mute = false,
+            Action::Solo(i) if profile.toggle_hardware => expected.channels[i].solo = false,
+            Action::BusMute(i) if profile.toggle_hardware => expected.buses[i].mute = false,
+            Action::BusMono(i) if profile.toggle_hardware => expected.buses[i].mono = false,
             Action::Route(i, j) if profile.toggle_hardware => {
                 expected.channels[i].routes[j] = false
             }

@@ -10,6 +10,7 @@ impl Console {
             || self.confirm_start
             || self.profiles.is_some()
             || self.editor.is_some()
+            || self.shortcuts.is_some()
             || self.selected.is_some()
             || self.settings.confirm_reset
     }

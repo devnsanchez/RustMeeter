@@ -19,6 +19,7 @@ mod pilot;
 mod profiles;
 mod session;
 mod settings;
+mod shortcuts;
 mod updates;
 mod voice;
 use controls::*;
@@ -82,6 +83,96 @@ fn midi_details(label: &str, leds: Option<(usize, usize)>, connections: u32) -> 
     status
 }
 
+fn midi_table(ui: &mut Ui, area: Rect, p: &Profile) -> scroll_area::ScrollAreaOutput<()> {
+    let palette = settings::colors(ui);
+    let rows = p.bindings.len().div_ceil(2).max(1);
+    let w = (area.width() - 14.) / 2.;
+    let h = (area.height() / (rows + 1) as f32).clamp(22., 46.);
+    let x = |col: usize| area.left() + (w + 14.) * col as f32;
+    let height = area.height().min(h * (rows + 1) as f32);
+    for col in 0..2 {
+        fill(ui, box_at(x(col), area.top(), w, height), 9, palette.panel);
+        for (dx, label) in [
+            (16., "CANAL"),
+            (100., "CC"),
+            (174., "ACTION"),
+            (w - 58., "LED"),
+        ] {
+            left(
+                ui,
+                x(col) + dx,
+                area.top() + h / 2.,
+                label,
+                12.,
+                palette.soft,
+            );
+        }
+    }
+
+    // Both columns move together, leaving the headers and MIDI status fixed.
+    let body = box_at(area.left(), area.top() + h, area.width(), height - h);
+    let mut list = ui.new_child(UiBuilder::new().max_rect(body));
+    list.shrink_clip_rect(body);
+    list.spacing_mut().item_spacing.y = 0.;
+    ScrollArea::vertical()
+        .id_salt("midi-bindings")
+        .auto_shrink([false, false])
+        .show_rows(&mut list, h, rows, |ui, visible| {
+            let y = ui.max_rect().top();
+            for (i, row) in visible.enumerate() {
+                let top = y + i as f32 * h;
+                let cy = top + h / 2.;
+                for col in 0..2 {
+                    let index = col * rows + row;
+                    let Some(b) = p.bindings.get(index) else {
+                        continue;
+                    };
+                    let x = x(col);
+                    rule(ui, x + 12., x + w - 12., top);
+                    left(
+                        ui,
+                        x + 16.,
+                        cy,
+                        &format!("{:02}", (b.status & 15) + 1),
+                        14.,
+                        palette.soft,
+                    );
+                    left(
+                        ui,
+                        x + 100.,
+                        cy,
+                        &format!("{:02}", b.cc),
+                        15.,
+                        palette.primary,
+                    );
+                    let cell = box_at(x + 174., top, w - 174. - 64., h);
+                    let mut job = text::LayoutJob::simple_singleline(
+                        b.description(p),
+                        FontId::proportional(14.),
+                        TEXT,
+                    );
+                    job.wrap = text::TextWrapping::truncate_at_width(cell.width());
+                    let line = ui.painter().layout_job(job);
+                    if line.elided {
+                        ui.interact(cell, ui.id().with(index), Sense::hover())
+                            .on_hover_text(line.text());
+                    }
+                    ui.painter()
+                        .galley(pos2(cell.left(), cy - line.size().y / 2.), line, TEXT);
+                    ui.painter().circle_filled(
+                        pos2(x + w - 46., cy),
+                        4.,
+                        if b.feedback {
+                            palette.secondary
+                        } else {
+                            palette.line
+                        },
+                    );
+                }
+            }
+        })
+}
+
 fn midi_link(ui: &Ui, hit: Rect, port: &str, label: &str, color: Color32) -> bool {
     let status = if port.trim().is_empty() {
         label.to_owned()
@@ -111,6 +202,7 @@ pub struct Console {
     session: session::Session,
     grid: grid::MixerGrid,
     editor: Option<grid::Editor>,
+    shortcuts: Option<shortcuts::Editor>,
     devices: audio::Devices,
     engine: Option<audio::Engine>,
     link: Option<midi::Link>,
@@ -242,6 +334,7 @@ impl Console {
             mix,
             grid: grid::MixerGrid::load(),
             editor: None,
+            shortcuts: None,
             devices: audio::Devices::default(),
             page: settings.prefs.home,
             desktop: desktop::Desktop::new(cc),
@@ -597,7 +690,11 @@ impl Console {
             ui,
             r.right(),
             r.top() + 19.,
-            "Clique sur une case pour ouvrir ou fermer l’envoi",
+            if self.shortcuts.is_some() {
+                "Survole une case et appuie sur un bouton MIDI"
+            } else {
+                "Clique sur une case pour ouvrir ou fermer l’envoi"
+            },
             14.,
             palette.soft,
         );
@@ -669,7 +766,7 @@ impl Console {
                 };
                 if button(
                     ui,
-                    ("send", i, j),
+                    midi::Action::Route(i, j),
                     cell,
                     if *route { "ON" } else { "–" },
                     if *route { hue } else { palette.soft },
@@ -714,7 +811,7 @@ impl Console {
         };
         left(ui, r.left() + 208., top + 28., &status, 14., color);
         let mut toggle = false;
-        if !p.bindings.is_empty() {
+        if requested || !p.midi_in.trim().is_empty() {
             toggle = button(
                 ui,
                 "connect",
@@ -760,53 +857,7 @@ impl Console {
                 }
             });
         });
-        let y = top + 113.;
-        let n = p.bindings.len().div_ceil(2).max(1);
-        let w = (r.width() - 14.) / 2.;
-        let h = ((r.bottom() - y - 32.) / (n as f32 + 1.)).min(46.);
-        for col in 0..2 {
-            let x = r.left() + (w + 14.) * col as f32;
-            fill(ui, box_at(x, y, w, h * (n + 1) as f32), 9, palette.panel);
-            for (dx, label) in [
-                (16., "CANAL"),
-                (100., "CC"),
-                (174., "ACTION"),
-                (w - 58., "LED"),
-            ] {
-                left(ui, x + dx, y + h / 2., label, 12., palette.soft)
-            }
-            for (i, binding) in p.bindings.iter().skip(col * n).take(n).enumerate() {
-                let top = y + (i + 1) as f32 * h;
-                let cy = top + h / 2.;
-                rule(ui, x + 12., x + w - 12., top);
-                left(
-                    ui,
-                    x + 16.,
-                    cy,
-                    &format!("{:02}", (binding.status & 15) + 1),
-                    14.,
-                    palette.soft,
-                );
-                left(
-                    ui,
-                    x + 100.,
-                    cy,
-                    &format!("{:02}", binding.cc),
-                    15.,
-                    palette.primary,
-                );
-                left(ui, x + 174., cy, &binding.description(p), 14., TEXT);
-                ui.painter().circle_filled(
-                    pos2(x + w - 46., cy),
-                    4.,
-                    if binding.feedback {
-                        palette.secondary
-                    } else {
-                        palette.line
-                    },
-                );
-            }
-        }
+        midi_table(ui, r.with_min_y(top + 113.).with_max_y(r.bottom() - 32.), p);
         let hint = match &self.link {
             Some(link) if !link.connected => {
                 "RustMeeter se reconnecte automatiquement dès que le port MIDI est disponible."
@@ -1012,6 +1063,90 @@ mod tests {
         );
         assert!(draw.shapes.iter().any(|item| matches!(&item.shape, Shape::Text(t)
             if !t.galley.elided && t.galley.text() == format!("RustMeeter {}", env!("CARGO_PKG_VERSION")))));
+    }
+
+    #[test]
+    fn midi_table_keeps_headers_and_scrolls_to_all_120_controls_at_minimum_size() {
+        use midi::Action;
+        let mut p = Profile::default();
+        p.labels[0] = "W".repeat(20);
+        let mut add = |a: Action| {
+            p.bindings.push(midi::Binding {
+                id: a.id(),
+                cc: p.bindings.len() as u8,
+                status: 176,
+                feedback: !a.continuous(),
+                on: 127,
+                off: 0,
+            })
+        };
+        for i in 0..8 {
+            add(Action::Gain(i));
+            add(Action::Mute(i));
+            add(Action::Solo(i));
+            add(Action::Master(i));
+            add(Action::BusMute(i));
+            add(Action::BusMono(i));
+            for j in 0..8 {
+                add(Action::Route(i, j));
+            }
+        }
+        for i in 0..6 {
+            add(Action::Voice(i));
+        }
+        add(Action::VoicePower(true));
+        add(Action::VoicePower(false));
+        assert_eq!(p.bindings.len(), 120);
+
+        let ctx = Context::default();
+        settings::install(&ctx, settings::Preferences::default());
+        let screen = box_at(0., 0., 990., 655.);
+        let area = box_at(21., 190., 948., 375.);
+        for bottom in [false, true] {
+            let draw = ctx.run(
+                RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                },
+                |ctx| {
+                    CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+                        let mut view = midi_table(ui, area, &p);
+                        assert!(view.content_size.y >= 60. * 22.);
+                        assert!(area.contains_rect(view.inner_rect));
+                        if !bottom {
+                            view.state.offset.y = view.content_size.y - view.inner_rect.height();
+                            view.state.store(ctx, view.id);
+                        }
+                    });
+                },
+            );
+            let mut headers = 0;
+            let mut last = false;
+            let mut clipped = false;
+            for shape in draw.shapes {
+                let Shape::Text(line) = shape.shape else {
+                    continue;
+                };
+                let text = line.galley.text();
+                if text == "ACTION" {
+                    assert!(line.pos.y < area.top() + 22.);
+                    headers += 1;
+                }
+                if text == "119" {
+                    assert!(area.contains_rect(Rect::from_min_size(line.pos, line.galley.size())));
+                    last = true;
+                }
+                if text.starts_with(&p.labels[0]) {
+                    clipped |= line.galley.elided;
+                    assert!(line.pos.x + line.galley.size().x < area.left() + 467. - 50.);
+                }
+            }
+            assert_eq!(headers, 2);
+            assert_eq!(last, bottom);
+            if !bottom {
+                assert!(clipped);
+            }
+        }
     }
 
     #[test]

@@ -10,6 +10,8 @@ use std::sync::{
 
 #[path = "midi/korg.rs"]
 mod korg;
+#[path = "midi/learn.rs"]
+pub(crate) mod learn;
 #[path = "midi/recovery.rs"]
 mod recovery;
 #[path = "midi/relay.rs"]
@@ -33,14 +35,60 @@ pub struct Binding {
     pub off: u8,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Action {
     Gain(usize),
     Master(usize),
     Mute(usize),
+    Solo(usize),
+    BusMute(usize),
+    BusMono(usize),
     Route(usize, usize),
     Voice(usize),
     VoicePower(bool),
+}
+
+impl Action {
+    pub fn id(self) -> String {
+        let input = |kind: &str, i: usize| {
+            if i < 5 {
+                format!("In{kind}{}", i + 1)
+            } else {
+                format!("VIn{kind}{}", i - 4)
+            }
+        };
+        match self {
+            Self::Gain(i) => input("GainFader", i),
+            Self::Mute(i) => input("Mute", i),
+            Self::Solo(i) => input("Solo", i),
+            Self::Master(i) => format!("OutGainFader{}", i + 1),
+            Self::BusMute(i) => format!("OutMute{}", i + 1),
+            Self::BusMono(i) => format!("OutMono{}", i + 1),
+            Self::Route(i, bus) => format!("Strip{}{}", i + 1, BUS[bus]),
+            Self::Voice(i) => format!("Voice{}", i + 1),
+            Self::VoicePower(true) => "VoicePlay".into(),
+            Self::VoicePower(false) => "VoiceStop".into(),
+        }
+    }
+
+    pub fn description(self, p: &Profile) -> String {
+        match self {
+            Self::Gain(i) => format!("{} · Volume", p.labels[i]),
+            Self::Mute(i) => format!("{} · Mute", p.labels[i]),
+            Self::Solo(i) => format!("{} · Solo", p.labels[i]),
+            Self::Master(i) => format!("Sortie {} · Volume", BUS[i]),
+            Self::BusMute(i) => format!("Sortie {} · Mute", BUS[i]),
+            Self::BusMono(i) => format!("Sortie {} · Mono", BUS[i]),
+            Self::Route(i, bus) => format!("{} vers {}", p.labels[i], BUS[bus]),
+            Self::Voice(i) => format!("Voix · {}", VOICE_NAMES[i]),
+            Self::VoicePower(true) => "Play · Activer les effets".into(),
+            Self::VoicePower(false) => "Stop · Voix normale".into(),
+        }
+    }
+
+    pub fn continuous(self) -> bool {
+        matches!(self, Self::Gain(_) | Self::Master(_) | Self::Voice(_))
+    }
 }
 
 // Only enqueue the notification here. Windowing and application discovery
@@ -72,13 +120,25 @@ impl Binding {
             return Some(Action::Gain(index(n, 3)? + 5));
         }
         if let Some(n) = id.strip_prefix("OutGainFader") {
-            return Some(Action::Master(index(n, 5)?));
+            return Some(Action::Master(index(n, BUS.len())?));
+        }
+        if let Some(n) = id.strip_prefix("OutMute") {
+            return Some(Action::BusMute(index(n, BUS.len())?));
+        }
+        if let Some(n) = id.strip_prefix("OutMono") {
+            return Some(Action::BusMono(index(n, BUS.len())?));
         }
         if let Some(n) = id.strip_prefix("InMute") {
             return Some(Action::Mute(index(n, 5)?));
         }
         if let Some(n) = id.strip_prefix("VInMute") {
             return Some(Action::Mute(index(n, 3)? + 5));
+        }
+        if let Some(n) = id.strip_prefix("InSolo") {
+            return Some(Action::Solo(index(n, 5)?));
+        }
+        if let Some(n) = id.strip_prefix("VInSolo") {
+            return Some(Action::Solo(index(n, 3)? + 5));
         }
         let (strip, bus) = id.strip_prefix("Strip")?.split_at_checked(1)?;
         Some(Action::Route(
@@ -88,16 +148,8 @@ impl Binding {
     }
 
     pub fn description(&self, p: &Profile) -> String {
-        match self.action() {
-            Some(Action::Gain(n)) => format!("{} · Volume", p.labels[n]),
-            Some(Action::Master(n)) => format!("Sortie {} · Volume", BUS[n]),
-            Some(Action::Mute(n)) => format!("{} · Mute", p.labels[n]),
-            Some(Action::Route(n, k)) => format!("{} vers {}", p.labels[n], BUS[k]),
-            Some(Action::Voice(i)) => format!("Voix · {}", VOICE_NAMES[i]),
-            Some(Action::VoicePower(true)) => "Play · Activer les effets".into(),
-            Some(Action::VoicePower(false)) => "Stop · Voix normale".into(),
-            None => self.id.clone(),
-        }
+        self.action()
+            .map_or_else(|| self.id.clone(), |action| action.description(p))
     }
 
     pub fn led(&self, p: &Profile) -> Option<[u8; 3]> {
@@ -106,6 +158,9 @@ impl Binding {
         }
         let active = match self.action()? {
             Action::Mute(i) => p.channels[i].mute,
+            Action::Solo(i) => p.channels[i].solo,
+            Action::BusMute(i) => p.buses[i].mute,
+            Action::BusMono(i) => p.buses[i].mono,
             Action::Route(i, b) => p.channels[i].routes[b],
             Action::VoicePower(on) => p.voice.enabled == on,
             _ => return None,
@@ -160,6 +215,9 @@ impl Decoder {
             _ => {
                 let field = match action {
                     Action::Mute(i) => &mut p.channels[i].mute,
+                    Action::Solo(i) => &mut p.channels[i].solo,
+                    Action::BusMute(i) => &mut p.buses[i].mute,
+                    Action::BusMono(i) => &mut p.buses[i].mono,
                     Action::Route(i, b) => &mut p.channels[i].routes[b],
                     _ => unreachable!(),
                 };
@@ -195,12 +253,14 @@ pub struct Link {
 enum Event {
     Message(u64, [u8; 3]),
     Refresh,
+    Resume,
     Reconnect,
     Stop,
 }
 
 struct State {
     profile: Profile,
+    capture: Option<learn::Capture>,
     publisher: Option<Publisher>,
     on_volume: Option<OnVolume>,
     on_route: Option<OnRoute>,
@@ -216,6 +276,7 @@ impl State {
     fn new(profile: Profile) -> Self {
         Self {
             profile,
+            capture: None,
             publisher: None,
             on_volume: None,
             on_route: None,
@@ -229,6 +290,10 @@ impl State {
     }
 
     fn receive(&mut self, decoder: &mut Decoder, msg: [u8; 3]) -> bool {
+        if let Some(capture) = &mut self.capture {
+            capture.receive(msg, self.profile.toggle_hardware);
+            return false;
+        }
         decoder.limit = self.profile.limit_midi;
         decoder.toggle_hardware = self.profile.toggle_hardware;
         // A latching controller can repeat an explicit on/off value. The
@@ -301,7 +366,9 @@ impl State {
                     ch.routes[j] = new.routes[j];
                 }
             }
-            ch.solo = new.solo;
+            if old.solo != new.solo {
+                ch.solo = new.solo;
+            }
             ch.mono = new.mono;
             ch.comp = new.comp;
             ch.pan = new.pan;
@@ -310,8 +377,12 @@ impl State {
             if before.1[i].gain != p.buses[i].gain {
                 bus.gain = p.buses[i].gain;
             }
-            bus.mute = p.buses[i].mute;
-            bus.mono = p.buses[i].mono;
+            if before.1[i].mute != p.buses[i].mute {
+                bus.mute = p.buses[i].mute;
+            }
+            if before.1[i].mono != p.buses[i].mono {
+                bus.mono = p.buses[i].mono;
+            }
         }
         self.publish()
     }
@@ -700,6 +771,89 @@ mod tests {
         assert_eq!(p.bindings[0].led(&p), Some([176, 32, 127]));
         d.apply(&mut p, [176, 32, 127]);
         assert_eq!(p.bindings[0].led(&p), Some([176, 32, 0]));
+    }
+
+    #[test]
+    fn shortcut_ids_round_trip_across_all_strips_buses_and_voice_controls() {
+        let p = Profile::default();
+        let mut ids = std::collections::HashSet::new();
+        let mut check = |action: Action, continuous: bool| {
+            let id = action.id();
+            let b = binding(&id, 19);
+            assert_eq!(b.action(), Some(action), "{id}");
+            assert_eq!(action.continuous(), continuous, "{id}");
+            assert_eq!(b.led(&p).is_some(), !continuous, "{id}");
+            assert!(!action.description(&p).is_empty());
+            assert!(ids.insert(id));
+        };
+        for i in 0..8 {
+            check(Action::Gain(i), true);
+            check(Action::Master(i), true);
+            check(Action::Mute(i), false);
+            check(Action::Solo(i), false);
+            check(Action::BusMute(i), false);
+            check(Action::BusMono(i), false);
+            for bus in 0..BUS.len() {
+                check(Action::Route(i, bus), false);
+            }
+        }
+        for i in 0..VOICE_NAMES.len() {
+            check(Action::Voice(i), true);
+        }
+        check(Action::VoicePower(true), false);
+        check(Action::VoicePower(false), false);
+        for id in [
+            "InSolo0",
+            "InSolo6",
+            "VInSolo4",
+            "OutMute9",
+            "OutMono0",
+            "OutGainFader9",
+        ] {
+            assert_eq!(binding(id, 0).action(), None);
+        }
+    }
+
+    #[test]
+    fn solo_and_bus_buttons_follow_the_controller_without_losing_concurrent_edits() {
+        for toggle_hardware in [false, true] {
+            let mut ui = Profile {
+                toggle_hardware,
+                bindings: vec![
+                    binding("VInSolo3", 32),
+                    binding("OutMute8", 48),
+                    binding("OutMono8", 64),
+                    binding("OutGainFader8", 7),
+                ],
+                ..Profile::default()
+            };
+            let before = (ui.channels, ui.buses, ui.voice);
+            let mut state = State::new(ui.clone());
+            let mut decoder = Decoder::default();
+            for cc in [32, 48, 64, 7] {
+                assert!(state.receive(&mut decoder, [176, cc, 127]));
+            }
+            ui.channels[7].gain = -19.;
+            state.merge(&ui, &before);
+            let p = &state.profile;
+            assert!(p.channels[7].solo && p.buses[7].mute && p.buses[7].mono);
+            assert_eq!(p.channels[7].gain, -19.);
+            assert_eq!(p.buses[7].gain, 0.);
+            for b in &p.bindings[..3] {
+                assert_eq!(b.led(p), Some([176, b.cc, 127]));
+            }
+            for cc in [32, 48, 64] {
+                state.receive(&mut decoder, [176, cc, 0]);
+                if !toggle_hardware {
+                    state.receive(&mut decoder, [176, cc, 127]);
+                }
+            }
+            let p = &state.profile;
+            assert!(!p.channels[7].solo && !p.buses[7].mute && !p.buses[7].mono);
+            for b in &p.bindings[..3] {
+                assert_eq!(b.led(p), Some([176, b.cc, 0]));
+            }
+        }
     }
 
     #[test]

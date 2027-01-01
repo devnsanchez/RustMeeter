@@ -21,7 +21,7 @@ impl Console {
         let enabled = p.voice.enabled;
         if button(
             ui,
-            "voice-stop",
+            midi::Action::VoicePower(false),
             box_at(x - 364., y + 15., 104., 38.),
             "Stop",
             palette.secondary,
@@ -31,7 +31,7 @@ impl Console {
         }
         if button(
             ui,
-            "voice-play",
+            midi::Action::VoicePower(true),
             box_at(x - 252., y + 15., 104., 38.),
             "Play",
             palette.primary,
@@ -73,14 +73,18 @@ impl Console {
         let height = (r.height() - 218.).min(step * 2.1).min(440.);
         for i in 0..6 {
             let strip = box_at(r.left() + i as f32 * step, y + 79., step - 10., height);
-            effect(ui, strip, p, i);
+            effect(ui, strip, p, i, self.shortcuts.as_ref());
         }
         let hint = y + 79. + height + 24.;
         left(
             ui,
             r.left(),
             hint,
-            "Glisse pour régler · Double-clic pour remettre à zéro",
+            if self.shortcuts.is_some() {
+                "Survole un cadran, puis tourne un potentiomètre MIDI"
+            } else {
+                "Glisse pour régler · Double-clic pour remettre à zéro"
+            },
             14.,
             palette.soft,
         );
@@ -92,6 +96,17 @@ impl Console {
             14.,
             palette.soft,
         );
+        if self.shortcuts.is_some() {
+            left(
+                ui,
+                r.left(),
+                hint + 50.,
+                "Play et Stop se configurent séparément. Les effets restent à leur niveau actuel.",
+                14.,
+                palette.soft,
+            );
+            return;
+        }
         routing(
             ui,
             box_at(r.left(), hint + 26., r.width(), 84.),
@@ -105,7 +120,7 @@ impl Console {
     }
 }
 
-fn effect(ui: &mut Ui, r: Rect, p: &mut Profile, i: usize) {
+fn effect(ui: &mut Ui, r: Rect, p: &mut Profile, i: usize, editor: Option<&shortcuts::Editor>) {
     let palette = settings::colors(ui);
     let accent = if p.voice.enabled {
         palette.primary
@@ -117,8 +132,23 @@ fn effect(ui: &mut Ui, r: Rect, p: &mut Profile, i: usize) {
     let top = r.top();
     let center_at = |y, w, h| Rect::from_center_size(pos2(cx, y), vec2(w, h));
     let badge = center_at(top + r.height() * 0.09, 86., 22.);
+    let control = editor
+        .map_or(&p.bindings, |e| &e.draft)
+        .iter()
+        .find(|b| b.action() == Some(midi::Action::Voice(i)));
+    let label = match control {
+        Some(b)
+            if b.status == 176
+                && (16..=23).contains(&b.cc)
+                && midi::matches_port(&p.midi_in, "nanoKONTROL2") =>
+        {
+            format!("POTARD {}", b.cc - 15)
+        }
+        Some(b) => format!("C{} · CC{}", b.status - 175, b.cc),
+        None => "LIBRE".to_owned(),
+    };
     fill(ui, badge, 5, accent.gamma_multiply(0.13));
-    center(ui, badge, &format!("POTARD {}", i + 3), 12., accent);
+    center(ui, badge, &label, 12., accent);
     ui.painter().text(
         pos2(cx, top + r.height() * 0.21),
         Align2::CENTER_CENTER,
@@ -140,7 +170,7 @@ fn effect(ui: &mut Ui, r: Rect, p: &mut Profile, i: usize) {
         2. * radius + 24.,
         2. * radius + 24.,
     );
-    let id = ui.id().with(("voice-dial", i));
+    let id = ui.id().with(midi::Action::Voice(i));
     let response = ui
         .interact(dial, id, Sense::click_and_drag())
         .on_hover_cursor(CursorIcon::ResizeVertical)
@@ -430,7 +460,7 @@ mod tests {
             };
             let _ = ctx.run(raw, |ctx| {
                 CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
-                    effect(ui, rect, &mut p, 0);
+                    effect(ui, rect, &mut p, 0, None);
                 });
             });
             p.voice

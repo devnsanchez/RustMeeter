@@ -318,10 +318,14 @@ fn bind_midi(p: &mut Profile, args: &Value) -> Reply {
     }
     let response = json!(binding);
     if let Some(b) = p.bindings.iter_mut().find(|b| b.id == id) {
+        if *b == binding {
+            return Ok(response);
+        }
         *b = binding;
     } else {
         p.bindings.push(binding);
     }
+    p.custom_bindings = true;
     Ok(response)
 }
 impl Console {
@@ -361,7 +365,8 @@ impl Console {
             "midi_in":p.midi_in,"midi_out":p.midi_out,"limit_midi":p.limit_midi,
             "toggle_hardware":p.toggle_hardware,"led_feedback":p.led_feedback,
             "show_midi_volume":p.show_midi_volume,"show_midi_routes":p.show_midi_routes,
-            "bindings":p.bindings,"requested":link.is_some(), "pending":self.login.midi_pending(),
+            "bindings":p.bindings,"learning":self.shortcuts.is_some(),
+            "requested":link.is_some(), "pending":self.login.midi_pending(),
             "connected":link.is_some_and(|l| l.connected),"last":link.map(|l| &l.last),
             "isolated":link.is_some_and(|l| l.isolated),
             "warning":link.map(|l| &l.warning), "led_count":link.map(|l| l.led_count),
@@ -486,9 +491,6 @@ impl Console {
                 bind_midi(&mut self.mix, a)
             }
             "midi.connect" => {
-                if self.mix.bindings.is_empty() {
-                    return Err("Aucune commande MIDI dans ce profil.".into());
-                }
                 self.connect_midi()?;
                 self.login.cancel_midi();
                 Ok(self.pilot_midi())

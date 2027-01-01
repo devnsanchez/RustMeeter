@@ -2,6 +2,7 @@ use super::{
     BUS, Profile,
     settings::{Meter, Precision, colors, current},
 };
+use crate::midi::Action;
 use eframe::egui::*;
 use std::hash::Hash;
 mod history;
@@ -888,12 +889,12 @@ pub(super) fn channel(
         hue,
         history_height,
     }
-    .show(ui, r, ("gain", i), buttons_y);
+    .show(ui, r, Action::Gain(i), buttons_y);
     let pad = if w < 115. { 6. } else { 8. };
     let bw = (w - 2. * pad - 5.) / 2.;
     if mute_button(
         ui,
-        ("mute", i),
+        Action::Mute(i),
         box_at(x + pad, buttons_y, bw, button_h),
         ch.mute,
         &p.labels[i],
@@ -902,7 +903,7 @@ pub(super) fn channel(
     }
     if button(
         ui,
-        ("solo", i),
+        Action::Solo(i),
         box_at(x + pad + bw + 5., buttons_y, bw, button_h),
         "Solo",
         if ch.solo { AMBER } else { TEXT },
@@ -944,7 +945,7 @@ pub(super) fn channel(
         let paused = on && blocked.is_some() && ports.opened.is_some();
         let route = button_response(
             ui,
-            ("route", i, j),
+            Action::Route(i, j),
             rt,
             name,
             if paused {
@@ -1066,7 +1067,7 @@ pub(super) fn bus_row(
     fader(
         ui,
         slider,
-        ("busgain", i),
+        Action::Master(i),
         &mut bus.gain,
         if connected { hue } else { palette.soft },
         false,
@@ -1079,7 +1080,7 @@ pub(super) fn bus_row(
     );
     if mute_button(
         ui,
-        ("busmute", i),
+        Action::BusMute(i),
         box_at(header.right() - 86., cy - 14., 32., 28.),
         bus.mute,
         BUS[i],
@@ -1088,7 +1089,7 @@ pub(super) fn bus_row(
     }
     if button(
         ui,
-        ("busmono", i),
+        Action::BusMono(i),
         box_at(header.right() - 49., cy - 14., 46., 28.),
         "Mono",
         if bus.mono { hue } else { palette.soft },
@@ -1177,11 +1178,11 @@ pub fn master(
         hue: if set { hue } else { palette.soft },
         history_height: 0.,
     }
-    .show(ui, r, ("busgain", i), buttons_y);
+    .show(ui, r, Action::Master(i), buttons_y);
     let bw = (w - 21.) / 2.;
     if mute_button(
         ui,
-        ("busmute", i),
+        Action::BusMute(i),
         box_at(x + 8., buttons_y, bw, 28.),
         bus.mute,
         BUS[i],
@@ -1190,7 +1191,7 @@ pub fn master(
     }
     if button(
         ui,
-        ("busmono", i),
+        Action::BusMono(i),
         box_at(x + 13. + bw, buttons_y, bw, 28.),
         "Mono",
         if bus.mono { hue } else { palette.soft },

@@ -231,6 +231,39 @@ impl Hardware for WinMidi {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+struct Led {
+    bytes: [u8; 3],
+    off: u8,
+}
+
+fn send_led_changes(sent: &[Led], current: &[Led], mut send: impl FnMut(&[u8; 3]) -> bool) -> bool {
+    // Fader movement usually leaves all LEDs untouched.
+    if sent == current {
+        return true;
+    }
+    // A reordering must not send an off message to a still assigned button.
+    for (i, old) in sent.iter().enumerate() {
+        let [status, cc, value] = old.bytes;
+        if value == old.off
+            || current
+                .get(i)
+                .is_some_and(|led| led.bytes[..2] == [status, cc])
+        {
+            continue;
+        }
+        if !current.iter().any(|led| led.bytes[..2] == [status, cc])
+            && !send(&[status, cc, old.off])
+        {
+            return false;
+        }
+    }
+    current
+        .iter()
+        .enumerate()
+        .all(|(i, led)| sent.get(i).is_some_and(|old| old.bytes == led.bytes) || send(&led.bytes))
+}
+
 struct Session<H: Hardware> {
     input: Option<(H::Input, H::Listener)>,
     output: Option<(H::Output, H::Sender)>,
@@ -239,7 +272,7 @@ struct Session<H: Hardware> {
     shared: Arc<Mutex<State>>,
     feedback: bool,
     decoder: Decoder,
-    sent: Vec<[u8; 3]>,
+    sent: Vec<Led>,
     usb_generation: u64,
     epoch: u64,
     next: Instant,
@@ -370,13 +403,21 @@ impl<H: Hardware> Session<H> {
         let current: Vec<_> = {
             let state = self.shared.lock().unwrap();
             let p = &state.profile;
-            p.bindings.iter().filter_map(|b| b.led(p)).collect()
+            p.bindings
+                .iter()
+                .filter_map(|b| {
+                    Some(Led {
+                        bytes: b.led(p)?,
+                        off: b.off,
+                    })
+                })
+                .collect()
         };
-        for (i, bytes) in current.iter().enumerate() {
-            if self.sent.get(i) != Some(bytes) && !H::send(listener, sender, bytes) {
-                self.led_error("Reconnexion automatique des voyants…".into());
-                return false;
-            }
+        if !send_led_changes(&self.sent, &current, |bytes| {
+            H::send(listener, sender, bytes)
+        }) {
+            self.led_error("Reconnexion automatique des voyants…".into());
+            return false;
         }
         self.sent = current;
         let mut state = self.shared.lock().unwrap();
@@ -429,6 +470,10 @@ pub(super) fn listen(
         session.tick(Instant::now(), watch.as_ref().map_or(0, Watch::generation));
         match event {
             Ok(Event::Reconnect) => session.replug(Instant::now()),
+            Ok(Event::Resume) => {
+                session.shared.lock().unwrap().resume(&mut session.decoder);
+                session.sync_leds();
+            }
             Ok(Event::Refresh) => {
                 session.sync_leds();
             }
@@ -436,6 +481,35 @@ pub(super) fn listen(
             _ => {}
         }
     }
+}
+
+#[test]
+fn remapped_leds_use_the_previous_off_value_and_respect_the_channel() {
+    let active = Led {
+        bytes: [176, 48, 127],
+        off: 6,
+    };
+    let moved = Led {
+        bytes: [177, 48, 127],
+        off: 0,
+    };
+    let inactive = Led {
+        bytes: [176, 49, 0],
+        off: 0,
+    };
+    let mut messages = Vec::new();
+    assert!(send_led_changes(&[active, inactive], &[moved], |bytes| {
+        messages.push(*bytes);
+        true
+    }));
+    assert_eq!(messages, [[176, 48, 6], [177, 48, 127]]);
+    assert!(send_led_changes(&[moved], &[moved], |_| panic!(
+        "unchanged"
+    )));
+    assert!(!send_led_changes(&[moved], &[], |bytes| {
+        assert_eq!(*bytes, [177, 48, 0]);
+        false
+    }));
 }
 
 #[cfg(test)]

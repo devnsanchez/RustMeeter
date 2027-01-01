@@ -20,6 +20,10 @@ Pour séparer les applications ou créer un micro virtuel, il faut le pilote **S
 
 La version de RustMeeter apparaît au bas de chaque page, à gauche du bouton **Actualiser**. Quand la console est masquée, survolez son icône dans la zone de notification Windows pour lire la version en cours.
 
+### Raccourcis MIDI dans la version 1.2.0
+
+Dans **Console → Raccourcis MIDI**, survolez la commande à régler et utilisez le bouton, le curseur ou le potentiomètre de votre contrôleur. Le mix continue pendant la configuration. Les changements prennent effet ensemble avec **Appliquer**.
+
 ### Console de studio dans la version 1.1.0
 
 Le nombre au-dessus du curseur indique le gain réglé en dB. La barre à droite suit le niveau du signal. Quand la piste est assez haute, le tracé sous son nom montre les 2,4 dernières secondes du niveau d’entrée. Il reste visible sur une piste coupée pour aider à repérer une source active. Il ne prouve pas qu’un son est envoyé. RustMeeter ne conserve que des valeurs de niveau en mémoire, sans enregistrer le son.
@@ -39,7 +43,7 @@ La page **Voix** distingue la veille, une sortie fermée et un envoi autorisé. 
 ## Installation
 
 1. **Choisissez le mode de fonctionnement** dans le tableau ci-dessous. Pour séparer les applications ou utiliser le micro virtuel, installez [Synchronous Audio Router 0.14.0 pour Windows x64](https://github.com/eiz/SynchronousAudioRouter/releases/tag/v0.14.0) avec le fichier `SynchronousAudioRouter-0.14.0.433-x64.msi` de l’éditeur.
-2. **Installez RustMeeter**. Si la console est ouverte, attendez la fin du mix et choisissez **Quitter RustMeeter** dans la zone de notification. Ouvrez ensuite `RustMeeter-1.1.0-windows-x64-setup.exe`. Une nouvelle installation utilise `%LOCALAPPDATA%\Programs\RustMeeter`. Une mise à jour conserve le dossier de l’installation existante pour retrouver les profils, les réglages, la session et le démarrage Windows. Ouvrez **RustMeeter** depuis le menu Démarrer. Le pilote SAR est facultatif et s’installe séparément. RustApps fournit RustPilot pour les mises à jour groupées.
+2. **Installez RustMeeter**. Si la console est ouverte, attendez la fin du mix et choisissez **Quitter RustMeeter** dans la zone de notification. Ouvrez ensuite `RustMeeter-1.2.0-windows-x64-setup.exe`. Une nouvelle installation utilise `%LOCALAPPDATA%\Programs\RustMeeter`. Une mise à jour conserve le dossier de l’installation existante pour retrouver les profils, les réglages, la session et le démarrage Windows. Ouvrez **RustMeeter** depuis le menu Démarrer. Le pilote SAR est facultatif et s’installe séparément. RustApps fournit RustPilot pour les mises à jour groupées.
 3. Baissez le volume d’écoute et libérez les périphériques que d’autres logiciels utilisent en exclusivité. Sans session enregistrée, le mix reste **En veille**. Dès qu’une session valide existe, RustMeeter démarre le mix à chaque lancement, y compris depuis le menu Démarrer. La première entrée est coupée et les effets vocaux sont désactivés à la reprise.
 
 | Mode | Matériel et logiciel | Possibilités |
@@ -167,6 +171,18 @@ Lorsqu’une nouvelle version est disponible, la console affiche les nouveautés
 Avec la version installée, choisissez **Installer et relancer** quand vous pouvez interrompre le son brièvement. RustMeeter télécharge l’installateur, vérifie sa taille et son empreinte SHA-256 publiée par GitHub et enregistre le mix avant de quitter. Une copie des fichiers JSON, dont les profils, les préférences et la disposition, est conservée dans `%LOCALAPPDATA%\RustMeeter\Sauvegardes` avant l’installation. RustMeeter redémarre avec vos réglages de mix et de connexion MIDI.
 
 ## MIDI et voix
+
+### Associer les commandes par survol
+
+1. Dans **Console**, cliquez sur **Raccourcis MIDI**, à côté de **Disposition**. Attendez l’indication **MIDI connecté**. Pendant la configuration, les gestes MIDI laissent le mix tel quel.
+2. Survolez par exemple **Solo** sur la piste Jeux. Appuyez sur le bouton MIDI voulu. Le bas de la console indique le canal et le numéro CC. Un point bleu repère chaque commande associée.
+3. Continuez sur les autres commandes. Utilisez un curseur ou un potentiomètre pour les volumes et les six effets de voix. Utilisez un bouton pour les coupures, les solos, les sorties mono, les envois et **Play** ou **Stop**. Les onglets **Routage** et **Voix** restent accessibles dans ce mode.
+4. Si une commande ou une touche est déjà prise, vérifiez l’affectation proposée. **Remplacer** déplace le raccourci. **Échanger** permute deux boutons ou deux réglages continus. Pour retirer une liaison, survolez la commande puis faites un clic droit ou appuyez sur **Suppr**.
+5. **Appliquer** active les changements et la session les enregistre automatiquement. **Annuler** ou **Échap** abandonne les changements. Dans une demande de confirmation, **Échap** annule uniquement la proposition.
+
+L’apprentissage accepte les messages MIDI Control Change (CC) des 16 canaux. Le même numéro CC sur deux canaux différents représente deux commandes distinctes. Les notes MIDI ne sont pas prises en charge. La grille peut être réorganisée sans déplacer les raccourcis d’une piste à une autre.
+
+### Profil fourni et connexion
 
 Par défaut, RustMeeter se connecte au contrôleur enregistré dès le lancement, indépendamment du démarrage du mix. Si vous désactivez **Connexion MIDI automatique** dans **Paramètres → Démarrage**, utilisez **MIDI → Connecter le MIDI** au prochain lancement.
 
