@@ -4,6 +4,25 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 type Reply = Result<Value, String>;
+// Deserialize the envelope directly. Duplicate action or args fields must
+// fail before a command is dispatched to the active mixer.
+#[derive(serde::Deserialize)]
+struct Command {
+    action: String,
+    args: serde_json::Map<String, Value>,
+}
+
+fn decode(bytes: &[u8]) -> Result<Command, String> {
+    let command: Command = serde_json::from_slice(bytes).map_err(|_| "Commande JSON invalide")?;
+    if command.action.is_empty()
+        || command.action.len() > 64
+        || command.action.contains(char::is_control)
+    {
+        return Err("Nom de commande invalide".into());
+    }
+    Ok(command)
+}
+
 struct Request {
     action: String,
     args: Value,
@@ -45,16 +64,14 @@ pub fn start(name: &'static str, wake: impl Fn() + Send + Sync + 'static) -> Ser
                     std::thread::sleep(Duration::from_millis(100));
                     continue;
                 }
-                let response = win::receive(pipe).and_then(|input| {
-                    let action = input["action"].as_str().ok_or("Action manquante")?;
-                    let args = input["args"].as_object().ok_or("Objet args manquant")?;
+                let response = win::receive(pipe).and_then(|Command { action, args }| {
                     if action == "_ping" {
                         return Ok(json!({"app":name, "protocol":1, "version":env!("CARGO_PKG_VERSION"), "pid":std::process::id()}));
                     }
                     let (reply, result) = mpsc::channel();
                     let delay = Duration::from_secs(8);
                     tx.try_send(Request {
-                        action: action.to_owned(), args:Value::Object(args.clone()),
+                        action, args:Value::Object(args),
                         deadline: Instant::now() + delay, reply,
                     }).map_err(|_| "Application occupée")?;
                     wake();
@@ -219,7 +236,7 @@ mod win {
             }
         }
     }
-    pub fn receive(pipe: &File) -> Result<Value, String> {
+    pub fn receive(pipe: &File) -> Result<super::Command, String> {
         let (mut owner, mut peer) = (0, 0);
         // SAFETY: both output pointers live through the synchronous calls.
         if unsafe {
@@ -237,7 +254,7 @@ mod win {
         }
         let mut buf = vec![0; n as usize];
         read(pipe, &mut buf).map_err(|_| "Requête tronquée")?;
-        serde_json::from_slice(&buf).map_err(|_| "JSON invalide".into())
+        super::decode(&buf)
     }
     pub fn respond(mut pipe: &File, value: Value) {
         let mut bytes = value.to_string().into_bytes();
@@ -256,5 +273,28 @@ mod win {
         unsafe {
             DisconnectNamedPipe(pipe.as_raw_handle());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn malformed_or_ambiguous_envelopes_never_reach_the_mixer() {
+        for data in [
+            r#"{"action":"state","action":"quit","args":{}}"#,
+            r#"{"action":"quit","args":{},"args":{"confirm":true}}"#,
+            r#"{"action":"quit","args":[]}"#,
+            r#"{"action":"quit"}"#,
+            r#"{"action":"state\n","args":{}}"#,
+        ] {
+            assert!(decode(data.as_bytes()).is_err());
+        }
+        let command = decode(br#"{"action":"mix.get","args":{}}"#).unwrap();
+        assert_eq!(command.action, "mix.get");
+        assert!(command.args.is_empty());
+        let data = json!({"action":"x".repeat(65), "args":{}});
+        assert!(decode(data.to_string().as_bytes()).is_err());
     }
 }

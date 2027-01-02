@@ -778,16 +778,18 @@ impl Render for Reader {
             };
             self.phase -= 1.0;
         }
-        let phase = (self.phase * PHASES as f64 + 0.5) as usize;
+        // Defer the table index conversion until we actually need the filter.
+        let phase = self.phase * PHASES as f64 + 0.5;
         self.phase += self.step;
-        if self.ratio == 1.0 && phase == 0 {
+        if self.ratio == 1.0 && phase < 1.0 {
             return self.history[self.head + TAPS / 2];
         }
         if self.signal_left == 0 {
             return [0.0; 2];
         }
         let mut sample = [0.0; 2];
-        for (&weight, &[l, r]) in self.kernel[phase].iter().zip(&self.history[self.head..]) {
+        let window = &self.history[self.head..self.head + TAPS];
+        for (&weight, &[l, r]) in self.kernel[phase as usize].iter().zip(window) {
             sample[0] += weight * l;
             sample[1] += weight * r;
         }
@@ -819,6 +821,36 @@ mod tests {
         assert!(!Arc::ptr_eq(&a.kernel, &c.kernel));
         a.history[0] = [1.0; 2];
         assert_eq!(b.history[0], [0.0; 2]);
+    }
+
+    #[test]
+    fn aligned_clock_rounds_to_the_same_filter_at_phase_boundaries() {
+        let (_, mut reader) = bridge(48_000, 48_000);
+        reader.running = true;
+        reader.signal_left = TAPS;
+        for i in 0..TAPS {
+            reader.history[i] = [i as f32 * 0.02, (i as f32).sin()];
+            reader.history[i + TAPS] = reader.history[i];
+        }
+        let midpoint = 0.5 / PHASES as f64;
+        for head in [0, TAPS - 1] {
+            reader.head = head;
+            for phase in [0.0, midpoint / 2.0, midpoint, 0.5, 1.0 - midpoint] {
+                reader.phase = phase;
+                let index = (phase * PHASES as f64 + 0.5) as usize;
+                let expected = if index == 0 {
+                    reader.history[head + TAPS / 2]
+                } else {
+                    let mut sum = [0.0; 2];
+                    for (i, &weight) in reader.kernel[index].iter().enumerate() {
+                        sum[0] += weight * reader.history[head + i][0];
+                        sum[1] += weight * reader.history[head + i][1];
+                    }
+                    sum
+                };
+                assert_eq!(reader.next(), expected);
+            }
+        }
     }
 
     #[test]

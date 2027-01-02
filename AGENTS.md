@@ -28,7 +28,7 @@ Ajouter un test de régression près du code modifié. Pour cibler le traitement
 
 ## Protéger la session en cours
 
-- Pour inspecter les ports et simuler les commandes MIDI sans ouvrir de flux, utiliser exactement `--verify <profil.json> <rapport.json>` avec deux chemins distincts. Autrement, le programme peut lancer la console et publier des périphériques. Le rapport contient des noms locaux.
+- Pour inspecter les ports et simuler les commandes MIDI sans ouvrir de flux, utiliser exactement `--verify <profil.json> <rapport.json>` avec deux chemins distincts et un rapport inédit. La version 1.2.2 refuse un rapport existant. Les versions antérieures peuvent ouvrir la console si le nombre d’arguments est incorrect. Le rapport contient des noms locaux.
 - Réserver `--autostart`, `ondes-pilote.exe` et l’exemple `boucle_virtuelle` aux essais planifiés. Les deux derniers peuvent relier directement Send B1 à Micro B1. Ne pas les inclure dans l’archive utilisateur.
 - Les fichiers de session sont lus à côté de l’exécutable. Pour un essai manuel, utiliser un dossier séparé. Exclure de Git et des releases `Session.json`, `Disposition.json`, `IconesApplications.json`, `RoutagesEnAttente.json` et les rapports locaux.
 - Garder aussi `RepliWindows.json` privé. Ce fichier facultatif contient six identifiants dans l’ordre console, multimédia et communications, d’abord en lecture puis en capture. Sans lui, un ancien périphérique physique ne déclenche aucune correction automatique.

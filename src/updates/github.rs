@@ -322,6 +322,12 @@ fn fetch(
             _ => return Err(format!("GitHub a renvoyé une erreur HTTP {status}.")),
         }
         let mut data = Vec::new();
+        if host == GITHUB {
+            // The exact asset size is already validated. Avoid geometric
+            // growth beyond that limit and handle allocation failure here.
+            data.try_reserve_exact(limit)
+                .map_err(|_| "Mémoire insuffisante pour cette mise à jour.")?;
+        }
         let mut buf = vec![0_u8; 64 * 1024];
         loop {
             if since.elapsed() >= timeout {

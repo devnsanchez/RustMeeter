@@ -245,6 +245,12 @@ impl Console {
     }
 }
 
+// A minimized window still receives service updates. MIDI learning also consumes
+// incoming assignments inside the page, so keep that page alive until dismissal.
+fn paint_console(hidden: bool, minimized: Option<bool>, learning: bool) -> bool {
+    !hidden && (learning || minimized != Some(true))
+}
+
 impl eframe::App for Console {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         // A normal quit already flushed or explicitly discarded pending edits.
@@ -305,7 +311,12 @@ impl eframe::App for Console {
         if hidden && self.shortcuts.is_some() {
             self.finish_shortcuts(false);
         }
-        if !hidden {
+        let paint = paint_console(
+            hidden,
+            ctx.input(|i| i.viewport().minimized),
+            self.shortcuts.is_some(),
+        );
+        if paint {
             self.invalidate_startup_status(ctx);
             CentralPanel::default()
                 .frame(Frame::NONE.fill(before.colors().bg))
@@ -373,7 +384,7 @@ impl eframe::App for Console {
         {
             overlay.hide_routes();
         }
-        if hidden {
+        if !paint {
             ctx.request_repaint_after(Duration::from_millis(400));
         } else if self.engine.is_some() || self.link.is_some() {
             ctx.request_repaint_after(Duration::from_millis(if self.link.is_some() {
@@ -382,5 +393,20 @@ impl eframe::App for Console {
                 22
             }));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn minimize_skips_drawing_until_restore_and_keeps_midi_learning_live() {
+        assert!(paint_console(false, None, false));
+        assert!(!paint_console(false, Some(true), false));
+        assert!(paint_console(false, Some(false), false));
+        assert!(paint_console(false, Some(true), true));
+        assert!(!paint_console(true, Some(false), false));
+        assert!(!paint_console(true, Some(true), true));
     }
 }

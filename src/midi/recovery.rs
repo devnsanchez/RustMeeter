@@ -273,6 +273,7 @@ struct Session<H: Hardware> {
     feedback: bool,
     decoder: Decoder,
     sent: Vec<Led>,
+    pending: Vec<Led>,
     usb_generation: u64,
     epoch: u64,
     next: Instant,
@@ -287,6 +288,7 @@ impl<H: Hardware> Session<H> {
             input: None,
             output: None,
             sent: Vec::new(),
+            pending: Vec::new(),
             decoder: Decoder::default(),
             usb_generation: 0,
             epoch: 0,
@@ -400,26 +402,24 @@ impl<H: Hardware> Session<H> {
         let Some((_, listener)) = self.input.as_mut() else {
             return false;
         };
-        let current: Vec<_> = {
+        self.pending.clear();
+        {
             let state = self.shared.lock().unwrap();
             let p = &state.profile;
-            p.bindings
-                .iter()
-                .filter_map(|b| {
-                    Some(Led {
-                        bytes: b.led(p)?,
-                        off: b.off,
-                    })
+            self.pending.extend(p.bindings.iter().filter_map(|b| {
+                Some(Led {
+                    bytes: b.led(p)?,
+                    off: b.off,
                 })
-                .collect()
-        };
-        if !send_led_changes(&self.sent, &current, |bytes| {
+            }));
+        }
+        if !send_led_changes(&self.sent, &self.pending, |bytes| {
             H::send(listener, sender, bytes)
         }) {
             self.led_error("Reconnexion automatique des voyants…".into());
             return false;
         }
-        self.sent = current;
+        std::mem::swap(&mut self.sent, &mut self.pending);
         let mut state = self.shared.lock().unwrap();
         state.warning.clear();
         state.led_count = self.sent.len();
@@ -429,7 +429,9 @@ impl<H: Hardware> Session<H> {
     fn message(&mut self, epoch: u64, msg: [u8; 3]) {
         if self.input.is_some() && self.epoch == epoch {
             let applied = self.shared.lock().unwrap().receive(&mut self.decoder, msg);
-            if applied {
+            // Faders and voice amounts never change a button LED. Keep the
+            // explicit refresh for UI edits, binding changes and reconnects.
+            if applied.is_some_and(|action| !action.continuous()) {
                 self.sync_leds();
             }
         }

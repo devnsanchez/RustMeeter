@@ -43,7 +43,7 @@ La page **Voix** distingue la veille, une sortie fermée et un envoi autorisé. 
 ## Installation
 
 1. **Choisissez le mode de fonctionnement** dans le tableau ci-dessous. Pour séparer les applications ou utiliser le micro virtuel, installez [Synchronous Audio Router 0.14.0 pour Windows x64](https://github.com/eiz/SynchronousAudioRouter/releases/tag/v0.14.0) avec le fichier `SynchronousAudioRouter-0.14.0.433-x64.msi` de l’éditeur.
-2. **Installez RustMeeter**. Si la console est ouverte, attendez la fin du mix et choisissez **Quitter RustMeeter** dans la zone de notification. Ouvrez ensuite `RustMeeter-1.2.1-windows-x64-setup.exe`. Une nouvelle installation utilise `%LOCALAPPDATA%\Programs\RustMeeter`. Une mise à jour conserve le dossier de l’installation existante pour retrouver les profils, les réglages, la session et le démarrage Windows. Ouvrez **RustMeeter** depuis le menu Démarrer. Le pilote SAR est facultatif et s’installe séparément. RustApps fournit RustPilot pour les mises à jour groupées.
+2. **Installez RustMeeter**. Si la console est ouverte, attendez la fin du mix et choisissez **Quitter RustMeeter** dans la zone de notification. Ouvrez ensuite `RustMeeter-1.2.2-windows-x64-setup.exe`. Une nouvelle installation utilise `%LOCALAPPDATA%\Programs\RustMeeter`. Une mise à jour conserve le dossier de l’installation existante pour retrouver les profils, les réglages, la session et le démarrage Windows. Ouvrez **RustMeeter** depuis le menu Démarrer. Le pilote SAR est facultatif et s’installe séparément. RustApps fournit RustPilot pour les mises à jour groupées.
 3. Baissez le volume d’écoute et libérez les périphériques que d’autres logiciels utilisent en exclusivité. Sans session enregistrée, le mix reste **En veille**. Dès qu’une session valide existe, RustMeeter démarre le mix à chaque lancement, y compris depuis le menu Démarrer. La première entrée est coupée et les effets vocaux sont désactivés à la reprise.
 
 | Mode | Matériel et logiciel | Possibilités |
@@ -345,13 +345,15 @@ L’exécutable `ondes-pilote.exe` est un outil de diagnostic distinct. L’appl
 
 ### Diagnostic sans démarrer le mix
 
-Depuis la racine après compilation, utilisez **exactement deux chemins distincts** après `--verify`. Un autre nombre d’arguments peut ouvrir la console. L’exemple attend la fin du processus Windows avant de lire son rapport.
+Après compilation, exécutez la commande depuis la racine avec **deux chemins distincts** après `--verify`. Le premier désigne un profil existant et le second un nouveau fichier de rapport. RustMeeter 1.2.2 refuse les arguments incomplets et les rapports déjà présents sans ouvrir le mix. L’exemple attend la fin du processus Windows avant de lire le rapport.
 
 ```powershell
 New-Item -ItemType Directory -Force -Path .\work | Out-Null
-$p = Start-Process -FilePath .\target\release\rustmeeter.exe -WindowStyle Hidden -Wait -PassThru -ArgumentList '--verify', 'Patou.json', 'work\audit.json'
-if ($p.ExitCode -ne 0) { throw (Get-Content .\work\audit.json -Raw -Encoding UTF8) }
-$r = Get-Content .\work\audit.json -Raw -Encoding UTF8 | ConvertFrom-Json
+$rapport = "work\audit-$([guid]::NewGuid()).json"
+$p = Start-Process -FilePath .\target\release\rustmeeter.exe -WindowStyle Hidden -Wait -PassThru -ArgumentList '--verify', 'Patou.json', $rapport
+if ($p.ExitCode -eq 2) { throw 'Vérifiez les arguments et les chemins du diagnostic.' }
+if ($p.ExitCode -ne 0) { throw (Get-Content $rapport -Raw -Encoding UTF8) }
+$r = Get-Content $rapport -Raw -Encoding UTF8 | ConvertFrom-Json
 $r | Select-Object all_endpoints_detected, physical_only, missing, configured_path, plan_error
 $r.tested.Count
 ```

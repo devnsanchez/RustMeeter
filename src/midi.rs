@@ -188,7 +188,15 @@ pub struct Decoder {
 }
 
 impl Decoder {
-    pub fn apply(&mut self, p: &mut Profile, [s, k, v]: [u8; 3]) -> Option<usize> {
+    pub fn apply(&mut self, p: &mut Profile, msg: [u8; 3]) -> Option<usize> {
+        self.apply_with_action(p, msg).map(|(index, _)| index)
+    }
+
+    fn apply_with_action(
+        &mut self,
+        p: &mut Profile,
+        [s, k, v]: [u8; 3],
+    ) -> Option<(usize, Action)> {
         if s >> 4 != 11 || k > 127 || v > 127 {
             return None;
         }
@@ -233,7 +241,7 @@ impl Decoder {
                 }
             }
         }
-        Some(at)
+        Some((at, action))
     }
 }
 
@@ -289,10 +297,10 @@ impl State {
         }
     }
 
-    fn receive(&mut self, decoder: &mut Decoder, msg: [u8; 3]) -> bool {
+    fn receive(&mut self, decoder: &mut Decoder, msg: [u8; 3]) -> Option<Action> {
         if let Some(capture) = &mut self.capture {
             capture.receive(msg, self.profile.toggle_hardware);
-            return false;
+            return None;
         }
         decoder.limit = self.profile.limit_midi;
         decoder.toggle_hardware = self.profile.toggle_hardware;
@@ -301,32 +309,32 @@ impl State {
         let previous = decoder
             .toggle_hardware
             .then(|| self.profile.channels.each_ref().map(|c| c.routes));
-        let Some(i) = decoder.apply(&mut self.profile, msg) else {
-            return false;
-        };
-        self.last = format!(
+        let (_, action) = decoder.apply_with_action(&mut self.profile, msg)?;
+        use std::fmt::Write;
+        self.last.clear();
+        let _ = write!(
+            self.last,
             "CC {:02}   {}   ·   {}",
             msg[1],
-            self.profile.bindings[i].description(&self.profile),
+            action.description(&self.profile),
             msg[2]
         );
         self.publish();
         if self.profile.show_midi_volume
             && let Some(notify) = &self.on_volume
-            && let Some(action) = self.profile.bindings[i].action()
             && !matches!(action, Action::Route(..))
         {
             notify(&self.profile, action);
         }
         if self.profile.show_midi_routes
             && let Some(notify) = &self.on_route
-            && let Some(Action::Route(strip, bus)) = self.profile.bindings[i].action()
+            && let Action::Route(strip, bus) = action
             && previous
                 .is_none_or(|old| old[strip][bus] != self.profile.channels[strip].routes[bus])
         {
             notify(&self.profile, strip, bus);
         }
-        true
+        Some(action)
     }
 
     fn publish(&self) {
@@ -591,7 +599,7 @@ mod tests {
         let mut d = Decoder::default();
         p.show_midi_volume = false;
         state.sync_display(&p);
-        assert!(state.receive(&mut d, [176, 0, 27]));
+        assert_eq!(state.receive(&mut d, [176, 0, 27]), Some(Action::Gain(0)));
         assert_eq!(state.profile.channels[0].gain, gain(27, true));
         p.show_midi_volume = true;
         p.labels[0] = "Voix".into();
@@ -656,7 +664,7 @@ mod tests {
         p.show_midi_routes = false;
         p.show_midi_volume = true;
         s.sync_display(&p);
-        assert!(s.receive(&mut decoder, [176, 67, 0]));
+        assert!(s.receive(&mut decoder, [176, 67, 0]).is_some());
         assert!(!s.profile.channels[7].routes[1]);
         assert_eq!(s.profile.bindings[0].led(&s.profile), Some([176, 67, 0]));
         assert!(rx.try_recv().is_err());
@@ -831,7 +839,7 @@ mod tests {
             let mut state = State::new(ui.clone());
             let mut decoder = Decoder::default();
             for cc in [32, 48, 64, 7] {
-                assert!(state.receive(&mut decoder, [176, cc, 127]));
+                assert!(state.receive(&mut decoder, [176, cc, 127]).is_some());
             }
             ui.channels[7].gain = -19.;
             state.merge(&ui, &before);

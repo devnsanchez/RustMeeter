@@ -4,26 +4,20 @@ use super::*;
 // Match the loopback by device name, regardless of grid order and strip label.
 pub(in crate::ui) struct IconRow<'a> {
     name: &'static str,
-    apps: Vec<&'a App>,
+    apps: &'a [App],
+    rows: &'a [usize],
     icons: &'a HashMap<String, Option<TextureHandle>>,
 }
 
 impl Applications {
     pub(in crate::ui) fn icons_on(&self, input: Option<&str>) -> Option<IconRow<'_>> {
         let name = endpoints::identify(input?.strip_prefix(endpoints::LOOPBACK)?)?;
-        if !endpoints::SOURCES.contains(&name) {
-            return None;
-        }
-        let apps: Vec<_> = self
-            .snapshot
-            .as_ref()?
-            .apps
-            .iter()
-            .filter(|a| a.outputs.contains(&name))
-            .collect();
-        (!apps.is_empty()).then_some(IconRow {
+        let source = endpoints::SOURCES.iter().position(|&s| s == name)?;
+        let rows = &self.strip_rows[source];
+        (!rows.is_empty()).then_some(IconRow {
             name,
-            apps,
+            apps: &self.snapshot.as_ref()?.apps,
+            rows,
             icons: &self.icons,
         })
     }
@@ -49,13 +43,14 @@ impl IconRow<'_> {
         let palette = settings::colors(ui);
         let size = (row.height() - 3.).min(23.);
         let step = size + 6.;
-        let (visible, extra) = slots(row.width(), step, self.apps.len());
+        let (visible, extra) = slots(row.width(), step, self.rows.len());
         let cy = row.center().y;
         let count = visible + usize::from(extra > 0);
         let x = row.center().x - count as f32 * step * 0.5;
         let mut action = None;
-        for (i, app) in self.apps.iter().take(visible).enumerate() {
-            let single = self.apps.len() == 1;
+        for (i, &index) in self.rows.iter().take(visible).enumerate() {
+            let app = &self.apps[index];
+            let single = self.rows.len() == 1;
             let cell = if single {
                 row
             } else {
@@ -116,8 +111,8 @@ impl IconRow<'_> {
                 .interact(more, ui.id().with(("more-apps", strip)), Sense::click())
                 .on_hover_cursor(CursorIcon::PointingHand)
                 .on_hover_ui(|ui| {
-                    for app in &self.apps[visible..] {
-                        ui.label(&app.name);
+                    for &index in &self.rows[visible..] {
+                        ui.label(&self.apps[index].name);
                     }
                 });
             fill(

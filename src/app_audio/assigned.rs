@@ -2,10 +2,12 @@
 //! already knows the Windows choices, even for programs without a stream.
 //! No policy, shell or file calls are made from MIDI or the popup thread.
 use super::{App, Change, Destination, Endpoint, SOURCES, icon_pixels, saved_source, target};
-use crate::{overlay::apps::AppIcon, profile::data_path};
+use crate::{
+    overlay::apps::AppIcon,
+    profile::{MAX_APP_CHOICES, data_path, read_bounded, save_json},
+};
 use std::{
     collections::BTreeMap,
-    fs,
     path::Path,
     sync::{Arc, LazyLock, Mutex, Weak, mpsc},
     time::{Duration, Instant},
@@ -196,7 +198,7 @@ fn groups(apps: &[App], previous: &Icons) -> Icons {
 }
 
 fn load(file: &Path) -> Choices {
-    let mut saved: Choices = fs::read(file)
+    let mut saved: Choices = read_bounded(file, MAX_APP_CHOICES)
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
@@ -212,16 +214,7 @@ fn load(file: &Path) -> Choices {
 
 fn save(file: &Path, choices: &Choices) {
     // The Windows preference is authoritative even in a read-only installation.
-    let Ok(data) = serde_json::to_vec_pretty(choices) else {
-        return;
-    };
-    let tmp = file.with_extension(format!("{}.tmp", std::process::id()));
-    if fs::write(&tmp, data)
-        .and_then(|_| fs::rename(&tmp, file))
-        .is_err()
-    {
-        let _ = fs::remove_file(tmp);
-    }
+    let _ = save_json(file, choices, MAX_APP_CHOICES);
 }
 
 pub(super) fn refresh(
@@ -263,6 +256,7 @@ pub(super) fn refresh(
 mod tests {
     use super::*;
     use crate::app_audio::{Selection, Session, app_name};
+    use std::fs;
 
     fn silent(path: &str, name: &'static str) -> App {
         App {

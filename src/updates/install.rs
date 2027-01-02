@@ -1,11 +1,14 @@
 //! The installer must run after the mixer releases both its executable and
 //! its single-instance mutex. Use a copy of this executable in a fresh local
 //! directory, with a private pipe for the final, post-save confirmation.
-use super::github::{self, Release};
+use super::{
+    github::{self, Release},
+    identity::Image,
+};
 use std::{
     ffi::OsString,
     fs::{self, File, OpenOptions},
-    io::{self, BufRead, BufReader, Read, Write},
+    io::{self, BufRead, BufReader, Read, Seek, Write},
     os::windows::{
         ffi::OsStringExt,
         fs::{MetadataExt, OpenOptionsExt},
@@ -20,7 +23,8 @@ use std::{
 };
 use windows::Win32::{
     Storage::FileSystem::{
-        FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
+        FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        FILE_SHARE_READ,
     },
     System::Com::{CoCreateGuid, CoTaskMemFree},
     UI::Shell::{FOLDERID_LocalAppData, KF_FLAG_DEFAULT, SHGetKnownFolderPath},
@@ -107,7 +111,8 @@ fn installation(version: &str) -> Result<PathBuf> {
         .into_iter()
         .find(|path| registered.eq_ignore_ascii_case(path.as_os_str()))
         .ok_or(UNAVAILABLE)?;
-    if !plain(&dir, true)
+    if !dir.parent().is_some_and(|p| plain(p, true))
+        || !plain(&dir, true)
         || !plain(&dir.join(APP), false)
         || !plain(&dir.join("Uninstall-RustMeeter.exe"), false)
         || registration("DisplayVersion").is_none_or(|s| s != version)
@@ -128,22 +133,41 @@ pub(crate) fn installed() -> bool {
     })
 }
 
-fn root(name: &str) -> Result<PathBuf> {
-    let base = local()?.join("RustMeeter");
-    let path = base.join(name);
-    for item in [&base, &path] {
-        if !plain(item, true) {
-            fs::create_dir(item).map_err(|e| e.to_string())?;
-        }
+// A file lock by itself does not pin the names of its parent directories.
+// Open each component below LocalAppData without following reparse points.
+fn pin(dir: &Path) -> io::Result<File> {
+    let guard = OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ.0)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0 | FILE_FLAG_OPEN_REPARSE_POINT.0)
+        .open(dir)?;
+    let meta = guard.metadata()?;
+    if !meta.is_dir() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
+        return Err(io::Error::other("Dossier de mise à jour inattendu."));
     }
-    Ok(path)
+    Ok(guard)
 }
 
-fn work_dir() -> Result<PathBuf> {
-    let id = unsafe { CoCreateGuid() }.map_err(|e| e.to_string())?;
-    let dir = root("Updates")?.join(format!("job-{:032x}", id.to_u128()));
-    fs::create_dir(&dir).map_err(|e| e.to_string())?;
-    Ok(dir)
+fn pinned_installation() -> Result<(PathBuf, [File; 2])> {
+    let app = installation(CURRENT)?;
+    let programs = pin(app.parent().ok_or(INVALID)?).map_err(|e| e.to_string())?;
+    let folder = pin(&app).map_err(|e| e.to_string())?;
+    Ok((app, [programs, folder]))
+}
+
+fn root(name: &str) -> Result<(PathBuf, [File; 2])> {
+    let base = local()?.join("RustMeeter");
+    let path = base.join(name);
+    let open = |item: &Path| {
+        match fs::create_dir(item) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e.to_string()),
+        }
+        pin(item).map_err(|e| e.to_string())
+    };
+    let locks = [open(&base)?, open(&path)?];
+    Ok((path, locks))
 }
 
 fn job_name(dir: &Path) -> bool {
@@ -174,13 +198,57 @@ fn create(path: &Path, bytes: &[u8]) -> io::Result<()> {
     out.sync_all()
 }
 
+// Check the helper image and JSON backups in bounded chunks, including the
+// final partial block, without loading two full copies into the mixing process.
+fn same_contents(mut a: &File, mut b: &File) -> io::Result<bool> {
+    let size = a.metadata()?.len();
+    if size != b.metadata()?.len() {
+        return Ok(false);
+    }
+    a.rewind()?;
+    b.rewind()?;
+    let mut buffer = vec![0u8; 128 * 1024];
+    let (left, right) = buffer.split_at_mut(64 * 1024);
+    let mut remaining = size;
+    while remaining > 0 {
+        let n = remaining.min(left.len() as u64) as usize;
+        a.read_exact(&mut left[..n])?;
+        b.read_exact(&mut right[..n])?;
+        if left[..n] != right[..n] {
+            return Ok(false);
+        }
+        remaining -= n as u64;
+    }
+    Ok(true)
+}
+
+fn copy_locked(source: &Path, destination: &Path) -> io::Result<(File, File)> {
+    let mut original = locked(source)?;
+    let mut output = File::options()
+        .write(true)
+        .create_new(true)
+        .share_mode(0)
+        .open(destination)?;
+    io::copy(&mut original, &mut output)?;
+    output.sync_all()?;
+    drop(output);
+    let copy = locked(destination)?;
+    if !same_contents(&original, &copy)? {
+        return Err(io::Error::other("Copie de mise à jour incorrecte."));
+    }
+    Ok((original, copy))
+}
+
 fn verified(path: &Path, size: u64, hash: &str) -> Result<File> {
     let mut file = locked(path).map_err(|e| e.to_string())?;
     if file.metadata().map_err(|e| e.to_string())?.len() != size {
         return Err(INVALID.into());
     }
-    let mut bytes = vec![];
-    file.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    let size = usize::try_from(size).map_err(|_| INVALID)?;
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(size).map_err(|_| INVALID)?;
+    bytes.resize(size, 0);
+    file.read_exact(&mut bytes).map_err(|e| e.to_string())?;
     if github::sha256(&bytes)? != hash {
         return Err(INVALID.into());
     }
@@ -191,21 +259,29 @@ fn verified(path: &Path, size: u64, hash: &str) -> Result<File> {
 pub(crate) struct Staged(Mutex<Option<ChildStdin>>);
 
 /// All slow operations happen on the download worker, while the mix stays live.
-pub(crate) fn stage(release: &Release, bytes: &[u8]) -> Result<Staged> {
-    if !installed() {
+pub(crate) fn stage(release: &Release, bytes: Vec<u8>) -> Result<Staged> {
+    let (app, _installation) = pinned_installation()?;
+    let source = app.join(APP);
+    if !std::env::current_exe()
+        .is_ok_and(|exe| exe.as_os_str().eq_ignore_ascii_case(source.as_os_str()))
+    {
         return Err(UNAVAILABLE.into());
     }
-    if bytes.len() as u64 != release.size || github::sha256(bytes)? != release.sha256 {
+    if bytes.len() as u64 != release.size || github::sha256(&bytes)? != release.sha256 {
         return Err(INVALID.into());
     }
-    let dir = work_dir()?;
+    let (updates, _roots) = root("Updates")?;
+    let id = unsafe { CoCreateGuid() }.map_err(|e| e.to_string())?;
+    let dir = updates.join(format!("job-{:032x}", id.to_u128()));
+    fs::create_dir(&dir).map_err(|e| e.to_string())?;
+    let _job = pin(&dir).map_err(|e| e.to_string())?;
+    create(&dir.join(SETUP), &bytes).map_err(|e| e.to_string())?;
+    drop(bytes);
     let helper = dir.join(HELPER);
-    let image = std::env::current_exe()
-        .and_then(fs::read)
-        .map_err(|e| e.to_string())?;
-    create(&helper, &image).map_err(|e| e.to_string())?;
-    let _image_lock = verified(&helper, image.len() as u64, &github::sha256(&image)?)?;
-    create(&dir.join(SETUP), bytes).map_err(|e| e.to_string())?;
+    let _images = copy_locked(&source, &helper).map_err(|e| e.to_string())?;
+    if !Image::Console.matches(&helper, CURRENT) {
+        return Err(INVALID.into());
+    }
     let mut child = Command::new(&helper)
         .arg(HANDOFF)
         .current_dir(&dir)
@@ -283,12 +359,14 @@ fn parent_handle(executable: &Path) -> Result<OwnedHandle> {
 
 struct Backup {
     folder: PathBuf,
-    originals: Vec<(OsString, File)>,
+    _guard: File,
+    originals: Vec<(File, File)>,
 }
 
 impl Backup {
     fn save(dir: &Path, folder: PathBuf) -> io::Result<Self> {
         fs::create_dir(&folder)?;
+        let guard = pin(&folder)?;
         let mut originals = Vec::new();
         for entry in fs::read_dir(dir)? {
             let entry = entry?;
@@ -299,24 +377,19 @@ impl Backup {
             {
                 continue;
             }
-            let mut file = locked(&entry.path())?;
-            let mut bytes = Vec::new();
-            file.read_to_end(&mut bytes)?;
             let backup = folder.join(entry.file_name());
-            create(&backup, &bytes)?;
-            if fs::read(backup)? != bytes {
-                return Err(io::Error::other("Copie de sauvegarde incorrecte."));
-            }
-            originals.push((entry.file_name(), file));
+            originals.push(copy_locked(&entry.path(), &backup)?);
         }
-        Ok(Self { folder, originals })
+        Ok(Self {
+            folder,
+            _guard: guard,
+            originals,
+        })
     }
 
-    fn verify(&self, dir: &Path) -> io::Result<()> {
-        for (name, _lock) in &self.originals {
-            let original = dir.join(name);
-            if !plain(&original, false) || fs::read(original)? != fs::read(self.folder.join(name))?
-            {
+    fn verify(&self) -> io::Result<()> {
+        for (original, copy) in &self.originals {
+            if !same_contents(original, copy)? {
                 return Err(io::Error::other("Vérifiez la sauvegarde des réglages."));
             }
         }
@@ -334,7 +407,7 @@ fn protected_install(dir: &Path, folder: &Path, setup: &mut Command) -> Result<b
         .stderr(Stdio::null())
         .status();
     backup
-        .verify(dir)
+        .verify()
         .map_err(|e| format!("{e} · {}", backup.folder.display()))?;
     result
         .map(|status| status.success())
@@ -346,12 +419,15 @@ fn install(dir: &Path, setup: &Path, version: &str) -> Result<String> {
         .duration_since(UNIX_EPOCH)
         .map_err(|e| e.to_string())?
         .as_millis();
-    let folder = root("Sauvegardes")?.join(format!("avant-{version}-{timestamp}"));
+    let (backups, _roots) = root("Sauvegardes")?;
+    let folder = backups.join(format!("avant-{version}-{timestamp}"));
     let mut command = Command::new(setup);
     command
         .arg("/S")
         .current_dir(setup.parent().ok_or(INVALID)?);
-    if !protected_install(dir, &folder, &mut command)? || installation(version).is_err() {
+    if !protected_install(dir, &folder, &mut command)?
+        || !installation(version).is_ok_and(|new_dir| new_dir == dir)
+    {
         return Err(format!(
             "Installation non confirmée. Sauvegarde dans {}",
             folder.display()
@@ -375,18 +451,16 @@ fn approval() -> Option<bool> {
 }
 
 fn helper() -> Result<()> {
-    let app = installation(CURRENT)?;
+    let (app, _installation) = pinned_installation()?;
     let executable = app.join(APP);
     let parent = parent_handle(&executable)?;
     let own = std::env::current_exe().map_err(|e| e.to_string())?;
     let job = own.parent().ok_or(INVALID)?;
-    if !job_name(job)
-        || !plain(job, true)
-        || job.parent() != Some(&root("Updates")?)
-        || own != job.join(HELPER)
-    {
+    let (updates, _roots) = root("Updates")?;
+    if !job_name(job) || job.parent() != Some(&updates) || own != job.join(HELPER) {
         return Err(INVALID.into());
     }
+    let _job = pin(job).map_err(|e| e.to_string())?;
     // No executable, version, digest or URL from a command line or manifest.
     // Check the official release again in this process *before* asking the
     // mixer to close, and keep the verified file locked through setup.
@@ -395,6 +469,9 @@ fn helper() -> Result<()> {
         .ok_or("La publication a changé. Vérifie à nouveau.")?;
     let setup = job.join(SETUP);
     let lock = verified(&setup, release.size, &release.sha256)?;
+    if !Image::Setup.matches(&setup, &release.version) {
+        return Err("Produit ou version de l’installateur Windows incorrect.".into());
+    }
     let mut answer = io::stdout().lock();
     writeln!(answer, "READY {} {}", release.version, release.sha256)
         .and_then(|_| answer.flush())
@@ -406,16 +483,29 @@ fn helper() -> Result<()> {
     if unsafe { WaitForSingleObject(parent.as_raw_handle(), 60_000) } != WAIT_OBJECT_0 {
         return Err("Fermeture de RustMeeter non confirmée.".into());
     }
-    let result = installation(CURRENT).and_then(|dir| install(&dir, &setup, &release.version));
+    let result = installation(CURRENT).and_then(|dir| {
+        if dir != app {
+            return Err(UNAVAILABLE.into());
+        }
+        install(&dir, &setup, &release.version)
+    });
     drop(lock);
     let _ = fs::remove_file(setup);
+    // A failed setup may leave either the previous or the new image in
+    // place. Never launch an unexpected image, even on the recovery path.
+    let _image = locked(&executable).map_err(|e| e.to_string())?;
+    if !Image::Console.matches(&executable, &release.version)
+        && (result.is_ok() || !Image::Console.matches(&executable, CURRENT))
+    {
+        let reason = "Relance annulée. Version de RustMeeter non confirmée.";
+        let _ = create(&updates.join(REPORT), reason.as_bytes());
+        return Err(reason.into());
+    }
     let text = match result {
         Ok(message) => message,
         Err(e) => format!("Échec de la mise à jour · {e}"),
     };
-    if let Ok(folder) = root("Updates") {
-        let _ = create(&folder.join(REPORT), text.as_bytes());
-    }
+    let _ = create(&updates.join(REPORT), text.as_bytes());
     let mut command = Command::new(executable);
     if hidden {
         command.arg(RESUME_HIDDEN);
@@ -456,15 +546,18 @@ pub(crate) fn take_report() -> Option<String> {
     }) {
         return None;
     }
-    let folder = root("Updates").ok()?;
+    let (folder, _roots) = root("Updates").ok()?;
     // A previous helper cannot delete its own mapped executable. Remove only
     // our two fixed filenames in real job directories, never a subtree.
     if let Ok(jobs) = fs::read_dir(&folder) {
         for item in jobs.flatten() {
             let job = item.path();
-            if job_name(&job) && plain(&job, true) {
+            if job_name(&job)
+                && let Ok(guard) = pin(&job)
+            {
                 let _ = fs::remove_file(job.join(HELPER));
                 let _ = fs::remove_file(job.join(SETUP));
+                drop(guard);
                 let _ = fs::remove_dir(job);
             }
         }
@@ -532,6 +625,7 @@ mod tests {
         if let Some(mode) = std::env::var_os(MODE) {
             let dir = exe.parent().unwrap();
             assert!(job_name(dir) && dir.parent() == Some(std::env::temp_dir().as_path()));
+            let _guard = pin(dir).unwrap();
             let settings = dir.join("Session.json");
             let parent = PathBuf::from(std::env::var_os("TEST_PARENT").unwrap());
             let _running = parent_handle(&parent).unwrap();
@@ -557,14 +651,15 @@ mod tests {
         let id = unsafe { CoCreateGuid() }.unwrap().to_u128();
         let dir = std::env::temp_dir().join(format!("job-{id:032x}"));
         fs::create_dir(&dir).unwrap();
-        for name in [SETUP, HELPER] {
-            fs::copy(&exe, dir.join(name)).unwrap();
-        }
+        let job = pin(&dir).unwrap();
+        let images = copy_locked(&exe, &dir.join(HELPER)).unwrap();
+        fs::copy(&exe, dir.join(SETUP)).unwrap();
         let session = b"saved mix";
         create(&dir.join("Session.json"), session).unwrap();
         for install in [false, true] {
             let mut child = Command::new(dir.join(HELPER))
                 .args(["--exact", TEST, "--nocapture", "--quiet"])
+                .current_dir(&dir)
                 .env(MODE, "helper")
                 .env("TEST_PARENT", &exe)
                 .creation_flags(CREATE_NO_WINDOW)
@@ -589,6 +684,8 @@ mod tests {
             assert_eq!(fs::read(dir.join("Session.json")).unwrap(), session);
         }
         assert_eq!(fs::read(dir.join("backup/Session.json")).unwrap(), session);
+        drop(images);
+        drop(job);
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -627,10 +724,35 @@ mod tests {
             assert_eq!(fs::read(backup.folder.join(name)).unwrap(), name.as_bytes());
             assert!(fs::write(dir.join(name), b"changed").is_err());
         }
-        backup.verify(&dir).unwrap();
-        fs::write(backup.folder.join("Patou.json"), b"bad backup").unwrap();
-        assert!(backup.verify(&dir).is_err());
+        backup.verify().unwrap();
+        assert!(fs::write(backup.folder.join("Patou.json"), b"bad backup").is_err());
+        assert!(fs::rename(&backup.folder, dir.join("other")).is_err());
         drop(backup);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn checked_copy_detects_tail_differences_and_never_overwrites() {
+        let id = unsafe { CoCreateGuid() }.unwrap().to_u128();
+        let dir = std::env::temp_dir().join(format!("job-{id:032x}"));
+        fs::create_dir(&dir).unwrap();
+        let source = dir.join("source");
+        let target = dir.join("copy");
+        let mut bytes = vec![42; 2 * 64 * 1024 + 19];
+        create(&source, &bytes).unwrap();
+        assert!(pin(&source).is_err());
+        let (original, copy) = copy_locked(&source, &target).unwrap();
+        assert!(same_contents(&original, &copy).unwrap());
+        assert!(fs::write(&source, b"changed").is_err());
+        assert!(fs::write(&target, b"changed").is_err());
+        drop(copy);
+        *bytes.last_mut().unwrap() = 0;
+        fs::write(&target, &bytes).unwrap();
+        assert!(copy_locked(&source, &target).is_err());
+        assert!(!same_contents(&original, &locked(&target).unwrap()).unwrap());
+        fs::write(&target, &bytes[..64 * 1024]).unwrap();
+        assert!(!same_contents(&original, &locked(&target).unwrap()).unwrap());
+        drop(original);
         fs::remove_dir_all(dir).unwrap();
     }
 

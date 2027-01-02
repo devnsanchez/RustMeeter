@@ -73,6 +73,7 @@ pub struct Processor {
     timing: Timing,
     strips: [Strip; 8],
     masters: [Master; 8],
+    active_buses: u8,
     voice: voice::VoiceProcessor,
     voice_routes: u8,
     amounts: [u8; 6],
@@ -89,6 +90,7 @@ impl Processor {
             timing: Timing::new(rate),
             strips: Default::default(),
             masters: Default::default(),
+            active_buses: 0,
             voice: voice::VoiceProcessor::new(rate),
             voice_routes: 0,
             amounts: [0; 6],
@@ -120,12 +122,23 @@ impl Processor {
             self.voice_routes = routes;
         }
         self.amounts = voice.amounts;
+        // A fading send can still feed its previous destination. Keep every
+        // bus live for that block, then prune the settled, unrouted ones.
+        self.active_buses = 0;
         for (strip, ctrl) in self.strips.iter_mut().zip(channels) {
             strip.prepare(ctrl, solo);
+            self.active_buses |= if strip.fading { u8::MAX } else { strip.sends };
         }
-        for (master, ctrl) in self.masters.iter_mut().zip(buses) {
+        for (i, (master, ctrl)) in self.masters.iter_mut().zip(buses).enumerate() {
             master.target = master.gain.fader(ctrl.gain, ctrl.mute);
             master.mono_target = flag(ctrl.mono);
+            // Even an unrouted bus must finish its ramps and limiter release.
+            if master.volume != master.target
+                || master.mono != master.mono_target
+                || master.reduction != 0.0
+            {
+                self.active_buses |= 1 << i;
+            }
         }
     }
 
@@ -133,16 +146,25 @@ impl Processor {
         let t = &self.timing;
         let mut sums = [[0.0; 2]; 8];
         for (i, (strip, samples)) in self.strips.iter_mut().zip(frame).enumerate() {
+            let voice = i == 0 && self.voice_routes != 0;
+            // Dry silence is inert only once detector decay and all ramps
+            // have finished. The voice insert can still have an audible tail.
+            if !voice && strip.steady && !strip.fading && strip.peak == 0.0 && samples == [0.0; 2] {
+                continue;
+            }
             let dry = strip.process(samples, t);
-            let signal = if i == 0 && self.voice_routes != 0 {
+            let signal = if voice {
                 self.voice.process(dry, &self.amounts)
             } else {
                 dry
             };
             strip.send(signal, &mut sums, t.fade);
         }
-        for (master, sum) in self.masters.iter_mut().zip(&mut sums) {
-            *sum = master.process(*sum, t);
+        let mut active = self.active_buses;
+        while active != 0 {
+            let i = active.trailing_zeros() as usize;
+            sums[i] = self.masters[i].process(sums[i], t);
+            active &= active - 1;
         }
         sums
     }
@@ -271,6 +293,7 @@ impl Strip {
         }
     }
 
+    #[inline]
     fn send(&mut self, [l, r]: [f32; 2], sums: &mut [[f32; 2]; 8], step: f32) {
         if self.fading {
             for ((send, target), sum) in self.routes.iter_mut().zip(self.route_targets).zip(sums) {
@@ -283,6 +306,13 @@ impl Strip {
             // Once the ramp lands, every send is exactly zero or one.
             // Silence cannot change any sum. Keep moving ramps above even
             // during silence so the next sample sees the correct gains.
+            if self.sends == u8::MAX {
+                for sum in sums {
+                    sum[0] += l;
+                    sum[1] += r;
+                }
+                return;
+            }
             let mut active = self.sends;
             while active != 0 {
                 let sum = &mut sums[active.trailing_zeros() as usize];
@@ -396,6 +426,54 @@ mod tests {
             }
             out
         }
+    }
+
+    #[test]
+    fn unrouted_buses_sleep_only_after_fades_and_limiter_release() {
+        let mut rig = Rig::default();
+        rig.run(512);
+        rig.run(1);
+        assert_eq!(rig.dsp.active_buses, 1);
+
+        rig.buses[7].gain = 0.0;
+        rig.buses[7].mono = true;
+        rig.run(512);
+        assert_eq!(rig.dsp.active_buses, 0x81);
+        assert_eq!(rig.dsp.masters[7].volume, 1.0);
+        assert_eq!(rig.dsp.masters[7].mono, 1.0);
+
+        rig.strips[1].routes.fill(true);
+        rig.input[1] = [3.0, 1.0];
+        rig.run(512);
+        assert_eq!(rig.run(1)[7], [1.0; 2]);
+        rig.strips[1].routes[7] = false;
+        assert!(rig.run(1)[7][0] > 0.9);
+        assert_eq!(rig.run(512)[7], [0.0; 2]);
+        let reduction = rig.dsp.masters[7].reduction;
+        rig.run(512);
+        assert!(rig.dsp.masters[7].reduction < reduction);
+        rig.run(100_000);
+        rig.run(1);
+        assert_eq!(rig.dsp.active_buses, 0x7f);
+        rig.strips[1].routes[7] = true;
+        rig.input[1] = [0.5, 0.0];
+        assert_eq!(rig.run(512)[7], [0.25; 2]);
+    }
+
+    #[test]
+    fn silent_mic_keeps_echo_after_peak_detector_has_decayed() {
+        let mut rig = Rig::default();
+        rig.voice.enabled = true;
+        rig.voice.set(5, 127);
+        rig.run(1024);
+        rig.input[0] = [0.5, 0.0];
+        rig.run(1);
+        rig.input[0] = [0.0; 2];
+        rig.run(5 * 10_800 - 1);
+        assert_eq!(rig.dsp.strips[0].peak, 0.0);
+        let [l, r] = rig.run(1)[0];
+        assert!(l > 0.001);
+        assert_eq!(r, 0.0);
     }
 
     #[test]

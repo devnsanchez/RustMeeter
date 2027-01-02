@@ -4,7 +4,11 @@ use crate::midi::{self, Action, Binding};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::{self, Read, Write};
+use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
+use windows::Win32::Storage::FileSystem::{
+    FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_DELETE, FILE_SHARE_READ,
+};
 
 #[path = "profile/library.rs"]
 pub mod library;
@@ -13,33 +17,52 @@ pub const BUS: [&str; 8] = ["A1", "A2", "A3", "A4", "A5", "B1", "B2", "B3"];
 
 const MAX_PROFILE: usize = 4 * 1024 * 1024;
 const MAX_LIBRARY: usize = 32 * 1024 * 1024;
+pub(crate) const MAX_SETTINGS: usize = 256 * 1024;
+pub(crate) const MAX_APP_CHOICES: usize = 4 * 1024 * 1024;
 
-fn read_bounded(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
-    let mut bytes = Vec::new();
-    fs::File::open(path)?
-        .take(limit as u64 + 1)
-        .read_to_end(&mut bytes)?;
-    if bytes.len() > limit {
+pub(crate) fn read_bounded(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
+    // Inspect the opened file itself. A concurrent atomic replacement must
+    // never make us read a different file from the one we checked.
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0)
+        .share_mode(FILE_SHARE_READ.0 | FILE_SHARE_DELETE.0)
+        .open(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            "Fichier de profils trop volumineux",
+            "Fichier ordinaire requis",
         ));
+    }
+    if meta.len() > limit as u64 {
+        return Err(too_large());
+    }
+    let mut bytes = Vec::with_capacity(meta.len() as usize + 1);
+    file.take(limit as u64 + 1).read_to_end(&mut bytes)?;
+    if bytes.len() > limit {
+        return Err(too_large());
     }
     Ok(bytes)
 }
 
+fn too_large() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, "Fichier JSON trop volumineux")
+}
+
 // Never truncate an existing temporary file. Publish only validated data
 // after Windows has flushed it, leaving the previous session intact on error.
-fn save_json(path: &Path, value: &impl Serialize, limit: usize) -> io::Result<()> {
+pub(crate) fn save_json(path: &Path, value: &impl Serialize, limit: usize) -> io::Result<()> {
     let data = serde_json::to_vec_pretty(value)?;
     if data.len() > limit {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "Fichier de profils trop volumineux",
-        ));
+        return Err(too_large());
     }
     let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
-    let mut file = fs::File::create_new(&tmp)?;
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .share_mode(0)
+        .open(&tmp)?;
     let write = file.write_all(&data).and_then(|_| file.sync_all());
     drop(file);
     write.and_then(|_| fs::rename(&tmp, path)).inspect_err(|_| {
@@ -116,13 +139,16 @@ impl Profile {
     }
 
     fn validate(&self) -> Result<(), String> {
-        if self.bindings.iter().any(|b| {
-            b.action().is_none()
-                || !(176..=191).contains(&b.status)
-                || b.cc > 127
-                || b.on > 127
-                || b.off > 127
-        }) {
+        // MIDI CC has at most 16 channels × 128 distinct controllers.
+        if self.bindings.len() > 16 * 128
+            || self.bindings.iter().any(|b| {
+                b.action().is_none()
+                    || !(176..=191).contains(&b.status)
+                    || b.cc > 127
+                    || b.on > 127
+                    || b.off > 127
+            })
+        {
             return Err("Commande MIDI incompatible dans le profil".into());
         }
         if self.channels.iter().any(|c| {
@@ -660,6 +686,17 @@ mod tests {
         let p: Profile = serde_json::from_value(legacy).unwrap();
         assert!(p.show_midi_routes);
         assert!(!p.show_midi_volume);
+    }
+
+    #[test]
+    fn excessive_midi_tables_are_rejected_before_use() {
+        let mut profile = patou();
+        profile
+            .bindings
+            .resize(16 * 128, profile.bindings[0].clone());
+        assert!(profile.validate().is_ok());
+        profile.bindings.push(profile.bindings[0].clone());
+        assert!(profile.validate().is_err());
     }
 
     #[test]

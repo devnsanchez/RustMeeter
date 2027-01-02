@@ -26,14 +26,11 @@ fn main() -> eframe::Result<()> {
     if let Some(code) = updates::install::run_helper(&args) {
         std::process::exit(code);
     }
-    let _midi_runtime = midi::keep_runtime();
-    if args.len() == 4 && args[1] == "--verify" {
-        if let Err(e) = verify::check(args[2].as_ref(), args[3].as_ref()) {
-            let _ = std::fs::write(&args[3], e);
-            std::process::exit(1)
-        }
-        return Ok(());
+    // A malformed diagnostic must never fall through to opening the mixer.
+    if let Some(code) = verify::run(&args) {
+        std::process::exit(code);
     }
+    let _midi_runtime = midi::keep_runtime();
     // Restoring a hidden window after an update is not a Windows sign-in.
     let autostart = args.len() == 2 && args[1] == "--autostart";
     let resume_hidden = args.len() == 2 && args[1] == updates::install::RESUME_HIDDEN;

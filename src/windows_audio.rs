@@ -31,7 +31,10 @@ type Defaults = [String; 6];
 // An installation may explicitly recognise six previous default IDs.
 // Without this private file, leave unrelated physical devices alone.
 fn local_fallbacks() -> Result<Defaults, String> {
-    match std::fs::read(crate::profile::data_path("RepliWindows.json")) {
+    match crate::profile::read_bounded(
+        &crate::profile::data_path("RepliWindows.json"),
+        crate::profile::MAX_SETTINGS,
+    ) {
         Ok(bytes) => serde_json::from_slice(&bytes)
             .map_err(|_| "RepliWindows.json doit contenir six identifiants.".into()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Defaults::default()),
@@ -418,8 +421,11 @@ fn prepare(devices: &[Endpoint], before: Defaults, original: &Defaults) -> Resul
     })
 }
 fn preview(api: &impl Policy, devices: &[Endpoint]) -> Result<Restore, String> {
-    let bytes = std::fs::read(crate::profile::data_path(PRIVATE_BACKUP))
-        .map_err(|_| "Aucune sauvegarde lisible. Vérifie les périphériques dans Windows.")?;
+    let bytes = crate::profile::read_bounded(
+        &crate::profile::data_path(PRIVATE_BACKUP),
+        crate::profile::MAX_SETTINGS,
+    )
+    .map_err(|_| "Aucune sauvegarde lisible. Vérifie les périphériques dans Windows.")?;
     let original =
         serde_json::from_slice(&bytes).map_err(|_| "Sauvegarde de périphériques invalide.")?;
     prepare(devices, defaults(api)?, &original)

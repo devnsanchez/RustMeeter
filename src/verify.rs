@@ -4,21 +4,55 @@ use crate::{
     midi::{self, Action, Decoder},
     profile::Profile,
 };
-use std::path::Path;
-pub fn check(path: &Path, out: &Path) -> Result<(), String> {
+use std::{ffi::OsString, fs::File, io::Write, path::Path};
+
+pub fn run(args: &[OsString]) -> Option<i32> {
+    if !args.get(1).is_some_and(|s| s == "--verify") {
+        return None;
+    }
+    let [_, _, source, report] = args else {
+        return Some(2);
+    };
+    let source = Path::new(source);
+    let report = Path::new(report);
+    if source == report || !source.is_file() {
+        return Some(2);
+    }
+    // Create exclusively, including when paths differ only by case or point
+    // to the same file via a link. Errors must not overwrite a session either.
+    let Ok(mut file) = File::create_new(report) else {
+        return Some(2);
+    };
+    let _runtime = midi::keep_runtime();
+    Some(match check(source) {
+        Ok(bytes) => i32::from(file.write_all(&bytes).is_err()),
+        Err(error) => {
+            let _ = file.write_all(error.as_bytes());
+            1
+        }
+    })
+}
+
+fn check(path: &Path) -> Result<Vec<u8>, String> {
     let mut profile = Profile::load(path)?;
     let names = audio::devices()?;
     let ports = midi::ports()?;
     profile.reconcile(&names.inputs, &names.outputs);
-    let mut tested = Vec::new();
+    let mut tested = Vec::with_capacity(profile.bindings.len());
+    let mut p = profile.clone();
+    let mut expected = profile.clone();
     for (n, b) in profile.bindings.iter().enumerate() {
         let mut d = Decoder::default();
         d.limit = profile.limit_midi;
         d.toggle_hardware = profile.toggle_hardware;
-        let mut p = profile.clone();
+        // Only these controls can change. Reuse device names and bindings.
+        for mix in [&mut p, &mut expected] {
+            mix.channels = profile.channels;
+            mix.buses = profile.buses;
+            mix.voice = profile.voice;
+        }
         let press = [b.status, b.cc, 127];
         let release = [b.status, b.cc, 0];
-        let mut expected = profile.clone();
         let a = b.action().ok_or_else(|| b.id.clone())?;
         let maximum = if profile.limit_midi { 0. } else { 12. };
         match a {
@@ -107,5 +141,38 @@ pub fn check(path: &Path, out: &Path) -> Result<(), String> {
         "plan_error": plan.as_ref().err(),
         "missing": profile.missing(&names.inputs,&names.outputs), "tested": tested
     });
-    std::fs::write(out, serde_json::to_string_pretty(&result).unwrap()).map_err(|e| e.to_string())
+    serde_json::to_vec_pretty(&result).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invalid_diagnostics_never_start_the_console_or_overwrite_a_file() {
+        assert_eq!(run(&["app".into(), "--autostart".into()]), None);
+        let mut args = vec!["app".into(), "--verify".into()];
+        assert_eq!(run(&args), Some(2));
+        let dir = std::env::temp_dir().join(format!("rm-check-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let input = dir.join("profile.json");
+        let output = dir.join("report.json");
+        std::fs::write(&input, b"profile").unwrap();
+        std::fs::write(&output, b"report").unwrap();
+        args.push(input.clone().into());
+        assert_eq!(run(&args), Some(2));
+        args.push(input.clone().into());
+        assert_eq!(run(&args), Some(2));
+        args[3] = dir.join("PROFILE.JSON").into();
+        assert_eq!(run(&args), Some(2));
+        args[3] = output.clone().into();
+        assert_eq!(run(&args), Some(2));
+        args.push("extra".into());
+        assert_eq!(run(&args), Some(2));
+        assert_eq!(std::fs::read(&input).unwrap(), b"profile");
+        assert_eq!(std::fs::read(&output).unwrap(), b"report");
+        std::fs::remove_file(input).unwrap();
+        std::fs::remove_file(output).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
 }

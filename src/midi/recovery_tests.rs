@@ -143,6 +143,65 @@ fn setup(feedback: bool) -> (Instant, Session<Fake>) {
 }
 
 #[test]
+fn continuous_controls_leave_led_buffers_alone_until_a_button_or_refresh() {
+    let (_, mut s) = setup(true);
+    let epoch = s.epoch;
+    let initial = s.sent.as_ptr();
+    assert_eq!(s.sent.len(), 2);
+    for v in 0..=127 {
+        s.message(epoch, [176, 1, v]);
+    }
+    assert_eq!(s.sent.as_ptr(), initial);
+    assert!(s.pending.is_empty());
+    assert_eq!(s.shared.lock().unwrap().profile.channels[5].gain, 0.0);
+    s.message(epoch, [176, 48, 127]);
+    assert_eq!(s.hardware.sends.lock().unwrap().last(), Some(&[176, 48, 0]));
+    s.shared.lock().unwrap().profile.channels[0].mute = true;
+    assert!(s.sync_leds());
+    assert_eq!(s.sent.as_ptr(), initial);
+    assert_eq!(
+        s.hardware.sends.lock().unwrap().last(),
+        Some(&[176, 48, 127])
+    );
+}
+
+#[test]
+#[ignore = "Mesure synthétique du traitement MIDI, sans ouvrir de port"]
+fn benchmark_midi_faders_with_feedback() {
+    let (_, mut session) = setup(true);
+    let profile = Profile::load(std::path::Path::new("Patou.json")).unwrap();
+    let messages: Vec<_> = profile
+        .bindings
+        .iter()
+        .filter(|b| b.action().is_some_and(|action| action.continuous()))
+        .map(|b| [b.status, b.cc, 0])
+        .collect();
+    assert!(!messages.is_empty());
+    session.shared.lock().unwrap().profile = profile;
+    assert!(session.sync_leds());
+    let sent = session.hardware.sends.lock().unwrap().len();
+    let mut samples = Vec::new();
+    for batch in 0..1100 {
+        let start = Instant::now();
+        for i in 0..256 {
+            let mut msg = messages[i % messages.len()];
+            msg[2] = ((i + batch) % 128) as u8;
+            session.message(session.epoch, std::hint::black_box(msg));
+        }
+        if batch >= 100 {
+            samples.push(start.elapsed().as_nanos());
+        }
+    }
+    assert_eq!(sent, session.hardware.sends.lock().unwrap().len());
+    assert!(!session.shared.lock().unwrap().last.is_empty());
+    samples.sort_unstable();
+    println!(
+        "MIDI · 1 000 lots de 256 CC, p50/p95/p99 (ns par lot) = {}/{}/{}",
+        samples[499], samples[949], samples[989]
+    );
+}
+
+#[test]
 fn same_id_between_polls_reopens_once_per_cycle_and_resends_all_leds() {
     let (mut now, mut s) = setup(true);
     for cycle in 1..=12 {

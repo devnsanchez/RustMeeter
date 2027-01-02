@@ -1,8 +1,8 @@
 //! Windows can reject SetPersistedDefaultAudioEndpoint before the first
 //! session exists. Save explicit requests by executable, never by a stale PID.
 use super::{App, Change, Destination, Policy, SOURCES, Session, apply, saved_source};
-use crate::profile::data_path;
-use std::{collections::BTreeMap, fs, path::Path};
+use crate::profile::{MAX_APP_CHOICES, data_path, read_bounded, save_json};
+use std::{collections::BTreeMap, path::Path};
 
 const FILE: &str = "RoutagesEnAttente.json";
 
@@ -11,7 +11,7 @@ pub(super) struct Queue(BTreeMap<String, String>);
 
 impl Queue {
     pub fn load() -> Result<Self, String> {
-        let data = match fs::read(data_path(FILE)) {
+        let data = match read_bounded(&data_path(FILE), MAX_APP_CHOICES) {
             Ok(data) => data,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
             Err(e) => return Err(e.to_string()),
@@ -20,11 +20,7 @@ impl Queue {
     }
 
     pub fn save(&self) -> Result<(), String> {
-        let file = data_path(FILE);
-        let tmp = file.with_extension(format!("{}.tmp", std::process::id()));
-        let data = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
-        fs::write(&tmp, data)
-            .and_then(|_| fs::rename(&tmp, file))
+        save_json(&data_path(FILE), self, MAX_APP_CHOICES)
             .map_err(|e| format!("Impossible de mémoriser le choix · {e}"))
     }
 

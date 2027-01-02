@@ -1,7 +1,8 @@
 //! A cell only references a strip. Audio, MIDI and profile indices never move.
 use super::*;
+use crate::profile::{MAX_SETTINGS, read_bounded, save_json};
 use serde::{Deserialize, Serialize};
-use std::{fs, io, path::Path};
+use std::{io, path::Path};
 
 mod editor;
 pub(super) use editor::Editor;
@@ -109,7 +110,7 @@ impl MixerGrid {
     }
 
     fn read(path: &Path) -> io::Result<Self> {
-        let grid: Self = serde_json::from_slice(&fs::read(path)?)?;
+        let grid: Self = serde_json::from_slice(&read_bounded(path, MAX_SETTINGS)?)?;
         if !grid.valid() {
             return Err(io::Error::other("Disposition incomplète ou invalide"));
         }
@@ -118,9 +119,7 @@ impl MixerGrid {
 
     fn save(&self, path: &Path) -> io::Result<()> {
         debug_assert!(self.valid());
-        let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
-        fs::write(&tmp, serde_json::to_vec_pretty(self)?)?;
-        fs::rename(tmp, path)
+        save_json(path, self, MAX_SETTINGS)
     }
 
     fn resize(&mut self, columns: usize, rows: usize) {

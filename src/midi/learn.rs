@@ -140,7 +140,7 @@ mod tests {
         };
         let mut decoder = Decoder::default();
         decoder.held.insert((176, 48));
-        let receive = |d: &mut Decoder, msg| link.shared.lock().unwrap().receive(d, msg);
+        let receive = |d: &mut Decoder, msg| link.shared.lock().unwrap().receive(d, msg).is_some();
         link.begin_capture().unwrap();
         assert!(!receive(&mut decoder, [176, 48, 127]));
         let target = Action::Solo(6);

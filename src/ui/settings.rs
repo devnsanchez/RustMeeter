@@ -1,6 +1,7 @@
 //! Local UI preferences are independent of the session, the grid and the MIDI worker.
 use super::*;
 use crate::overlay;
+use crate::profile::{MAX_SETTINGS, read_bounded, save_json};
 use serde::{Deserialize, Serialize};
 use std::{fs, io, path::Path};
 
@@ -102,7 +103,7 @@ impl Default for Preferences {
 
 impl Preferences {
     fn read(path: &Path) -> io::Result<Self> {
-        match fs::read(path) {
+        match read_bounded(path, MAX_SETTINGS) {
             Ok(data) => Ok(serde_json::from_slice(&data)?),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(e),
@@ -110,9 +111,7 @@ impl Preferences {
     }
 
     fn write(self, path: &Path) -> io::Result<()> {
-        let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
-        fs::write(&tmp, serde_json::to_vec_pretty(&self)?)?;
-        fs::rename(tmp, path)
+        save_json(path, &self, MAX_SETTINGS)
     }
 
     fn level(self) -> WindowLevel {

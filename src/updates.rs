@@ -1,6 +1,7 @@
 //! The console owns the decision to install. The worker only checks, downloads
 //! and stages files. A dismissed offer cannot turn into an installation.
 pub(crate) mod github;
+mod identity;
 pub(crate) mod install;
 
 use eframe::egui::Context;
@@ -125,7 +126,7 @@ impl Updates {
                 if cancelled.load(Ordering::Acquire) {
                     return Err("Téléchargement annulé.".into());
                 }
-                install::stage(&release, &bytes)
+                install::stage(&release, bytes)
             });
             Event::Prepared(result)
         });

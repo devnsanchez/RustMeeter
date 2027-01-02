@@ -138,6 +138,7 @@ pub(super) struct Applications {
     // Opaque per-run routing keys keep private executable paths out of replies.
     ids: std::collections::hash_map::RandomState,
     snapshot: Option<Snapshot>,
+    strip_rows: [Vec<usize>; endpoints::SOURCES.len()],
     icons: HashMap<String, Option<TextureHandle>>,
     worker: Option<Worker>,
     pending: Option<String>,
@@ -150,6 +151,23 @@ pub(super) struct Applications {
 }
 
 impl Applications {
+    // Both views refer to the same snapshot. Rebuild their indices together
+    // so a refreshed list can never show the previous process on a strip.
+    fn replace_snapshot(&mut self, snapshot: Snapshot) {
+        for (rows, source) in self.strip_rows.iter_mut().zip(endpoints::SOURCES) {
+            rows.clear();
+            rows.extend(
+                snapshot
+                    .apps
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, app)| app.outputs.contains(&source).then_some(i)),
+            );
+        }
+        self.matches = None;
+        self.snapshot = Some(snapshot);
+    }
+
     fn app_id(&self, app: &App) -> String {
         use std::hash::BuildHasher;
         format!("{:016x}", self.ids.hash_one(&app.path))
@@ -277,8 +295,7 @@ impl Applications {
                         Some(ctx.load_texture("icône", image, TextureOptions::LINEAR))
                     });
                 }
-                self.matches = None;
-                self.snapshot = Some(snapshot);
+                self.replace_snapshot(snapshot);
             }
             Err(e) => self.notice = Some(Err(e)),
         }
@@ -822,6 +839,57 @@ mod tests {
         apps.open_strip(endpoints::SOURCES[0], "Player-3.exe".into());
         let _ = frame(&ctx, &mut apps, &mix, screen);
         assert_eq!(apps.matches.as_ref().unwrap().rows, [3]);
+    }
+
+    #[test]
+    fn strip_icons_keep_snapshot_order_and_drop_stale_routes() {
+        let a = endpoints::SOURCES[0];
+        let b = endpoints::SOURCES[1];
+        let input = format!("{}{a}", endpoints::LOOPBACK);
+        let mut apps = Applications::default();
+        let mut first = example(4);
+        first.apps[1].outputs = vec![a, b];
+        first.apps[2].outputs = vec![b];
+        first.apps[3].outputs = vec![a, a];
+        apps.replace_snapshot(first);
+        assert_eq!(apps.strip_rows[0], [1, 3]);
+        assert_eq!(apps.strip_rows[1], [1, 2]);
+        assert!(apps.icons_on(Some(&input)).is_some());
+        assert!(apps.icons_on(Some(a)).is_none());
+        apps.replace_snapshot(example(1));
+        assert!(apps.icons_on(Some(&input)).is_none());
+        assert!(apps.strip_rows.iter().all(Vec::is_empty));
+    }
+
+    #[test]
+    #[ignore = "Mesure locale des icônes de six entrées sans fenêtre ni périphériques"]
+    fn bench_strip_lookups() {
+        let inputs = endpoints::SOURCES.map(|s| format!("{}{s}", endpoints::LOOPBACK));
+        for count in [60, 600] {
+            let mut s = example(count);
+            for (i, app) in s.apps.iter_mut().enumerate() {
+                app.outputs.push(endpoints::SOURCES[i % inputs.len()]);
+            }
+            let mut apps = Applications::default();
+            apps.replace_snapshot(s);
+            let mut times = Vec::new();
+            for i in 0..1100 {
+                let start = Instant::now();
+                for _ in 0..10 {
+                    for input in &inputs {
+                        std::hint::black_box(apps.icons_on(Some(input)));
+                    }
+                }
+                if i >= 100 {
+                    times.push(start.elapsed().as_nanos() / 10);
+                }
+            }
+            times.sort_unstable();
+            eprintln!(
+                "{count} apps, 6 sources, 1000 x 10 (ns) p50={} p95={} p99={}",
+                times[499], times[949], times[989]
+            );
+        }
     }
 
     #[test]

@@ -1,4 +1,5 @@
 use super::*;
+use std::fs;
 
 #[test]
 fn wide_deck_preserves_the_saved_grid_and_compact_targets() {
@@ -81,6 +82,16 @@ fn grid_file_round_trip_replacement_and_invalid_data() {
     grid.cells.swap(3, 17);
     grid.save(&path).unwrap();
     assert_eq!(MixerGrid::read(&path).unwrap(), grid);
+    let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
+    fs::write(&tmp, b"busy").unwrap();
+    assert!(MixerGrid::default().save(&path).is_err());
+    assert_eq!(fs::read(&tmp).unwrap(), b"busy");
+    assert_eq!(MixerGrid::read(&path).unwrap(), grid);
+    fs::remove_file(tmp).unwrap();
+    let mut oversized = serde_json::to_vec(&grid).unwrap();
+    oversized.resize(MAX_SETTINGS + 1, b' ');
+    fs::write(&path, &oversized).unwrap();
+    assert!(MixerGrid::read(&path).is_err());
 
     for bad_cell in [None, grid.cells[1], Some(Strip::Output(8))] {
         grid.cells[0] = bad_cell;
